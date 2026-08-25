@@ -1,5 +1,6 @@
 pub mod color;
 pub mod engine;
+pub mod gifio;
 pub mod headless;
 pub mod input;
 pub mod params;

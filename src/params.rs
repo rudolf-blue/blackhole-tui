@@ -432,12 +432,14 @@ mod tests {
 
     #[test]
     fn state_round_trip() {
-        let mut p = Params::default();
-        p.cam_dist = 37.5;
-        p.elev_deg = -12.25;
-        p.r_out = 24.0;
-        p.colormap = 3;
-        p.beaming_on = false;
+        let p = Params {
+            cam_dist: 37.5,
+            elev_deg: -12.25,
+            r_out: 24.0,
+            colormap: 3,
+            beaming_on: false,
+            ..Params::default()
+        };
         let dir = std::env::temp_dir().join("bhtui_state_test.bhs");
         save_state(&p, &dir).unwrap();
         let mut q = Params::default();
