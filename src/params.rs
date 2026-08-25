@@ -173,7 +173,7 @@ impl Params {
             }
             7 => {
                 self.disk_on = false;
-                self.fov_deg = 3.2;
+                self.fov_deg = 14.0;
                 self.glow = 2.2;
                 self.stars_on = false;
                 self.supersample = self.supersample.max(2);
