@@ -7,7 +7,17 @@ pub fn tonemap(v: f32, exposure: f32) -> f32 {
     1.0 - (-v.max(0.0) * exposure).exp()
 }
 
-type Stop = (f32, [f32; 3]);
+pub type Stop = (f32, [f32; 3]);
+
+pub fn colormap_stops(idx: usize) -> &'static [Stop] {
+    match idx {
+        0 => &MAGMA,
+        1 => &IRON,
+        2 => &ICE,
+        3 => &GREY,
+        _ => &VIRIDIS,
+    }
+}
 
 const MAGMA: [Stop; 8] = [
     (0.00, [0.001, 0.000, 0.014]),

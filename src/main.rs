@@ -100,6 +100,21 @@ struct Cli {
     /// run the five objective physics checks and exit non-zero on failure
     #[argh(switch)]
     self_test: bool,
+    /// launch a native window instead of the TUI (full-resolution output)
+    #[argh(switch)]
+    window: bool,
+    /// internal render resolution WxH | 1080p | 1440p | 4k (max 3840x2160)
+    #[argh(option)]
+    resolution: Option<String>,
+    /// start fullscreen (window mode)
+    #[argh(switch)]
+    fullscreen: bool,
+    /// vsync on|off (window mode; reports the chosen present mode)
+    #[argh(option, default = "String::from(\"on\")")]
+    vsync: String,
+    /// window mode: render at physical-size x scale when --resolution unset
+    #[argh(option, default = "1.0")]
+    scale: f32,
 }
 
 fn main() {
@@ -271,6 +286,43 @@ fn real_main() -> i32 {
             Ok(()) => 0,
             Err(e) => {
                 eprintln!("sweep failed: {e}");
+                1
+            }
+        };
+    }
+
+    if cli.window {
+        let resolution = match &cli.resolution {
+            Some(spec) => match blackhole::window::parse_resolution(spec) {
+                Some(r) => Some(r),
+                None => {
+                    eprintln!(
+                        "bad --resolution \"{spec}\" (WxH up to 3840x2160, or 1080p|1440p|4k)"
+                    );
+                    return 2;
+                }
+            },
+            None => None,
+        };
+        let vsync = match cli.vsync.as_str() {
+            "on" => true,
+            "off" => false,
+            other => {
+                eprintln!("bad --vsync \"{other}\" (on|off)");
+                return 2;
+            }
+        };
+        let opts = blackhole::window::WindowOpts {
+            resolution,
+            scale: cli.scale,
+            fullscreen: cli.fullscreen,
+            vsync,
+        };
+        let app = tui::App::new(params, preset.name());
+        return match blackhole::window::run(engine, app, opts) {
+            Ok(()) => 0,
+            Err(e) => {
+                eprintln!("window failed: {e}");
                 1
             }
         };

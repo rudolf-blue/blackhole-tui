@@ -364,134 +364,78 @@ fn run_loop(
             match read().map_err(|e| e.to_string())? {
                 Event::Key(k) => {
                     if k.kind == KeyEventKind::Press {
+                        use crate::input::Action;
                         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
-                        match k.code {
-                            KeyCode::Char('q') | KeyCode::Esc => return Ok(()),
-                            KeyCode::Char('c') if ctrl => return Ok(()),
-                            KeyCode::Char('p') => app.params.paused = !app.params.paused,
-                            KeyCode::Char(' ') => {
-                                app.params.paused = true;
-                                app.time += 0.06;
-                                app.params.azim_deg += app.params.orbit_rate;
+                        let a = match k.code {
+                            KeyCode::Char('q') | KeyCode::Esc => Some(Action::Quit),
+                            KeyCode::Char('c') if ctrl => Some(Action::Quit),
+                            KeyCode::Char('p') => Some(Action::TogglePause),
+                            KeyCode::Char(' ') => Some(Action::SingleStep),
+                            KeyCode::Char(',') => Some(Action::SpeedHalve),
+                            KeyCode::Char('.') => Some(Action::SpeedDouble),
+                            KeyCode::Char('r') => Some(Action::ResetScene),
+                            KeyCode::Char('m') => Some(Action::CycleScene),
+                            KeyCode::Left => Some(Action::Orbit(-3.0, 0.0)),
+                            KeyCode::Right => Some(Action::Orbit(3.0, 0.0)),
+                            KeyCode::Up => Some(Action::Orbit(0.0, 3.0)),
+                            KeyCode::Down => Some(Action::Orbit(0.0, -3.0)),
+                            KeyCode::Char('i') => Some(Action::Elevate(3.0)),
+                            KeyCode::Char('k') => Some(Action::Elevate(-3.0)),
+                            KeyCode::Char('+') | KeyCode::Char('=') => {
+                                Some(Action::AdjustSelected(1.0))
                             }
-                            KeyCode::Char(',') => {
-                                app.params.orbit_rate /= 2.0;
+                            KeyCode::Char('-') | KeyCode::Char('_') => {
+                                Some(Action::AdjustSelected(-1.0))
                             }
-                            KeyCode::Char('.') => {
-                                app.params.orbit_rate *= 2.0;
+                            KeyCode::Tab => Some(Action::SelectNextParam),
+                            KeyCode::Char('d') => Some(Action::ToggleDisk),
+                            KeyCode::Char('l') => Some(Action::ToggleLensing),
+                            KeyCode::Char('b') => Some(Action::ToggleBeaming),
+                            KeyCode::Char('c') => Some(Action::CycleColormap),
+                            KeyCode::Char('g') => Some(Action::CycleCharset),
+                            KeyCode::Char('s') => Some(Action::CycleSupersample),
+                            KeyCode::Char('v') => Some(Action::CycleResolution),
+                            KeyCode::Char('[') => Some(Action::DiskInner(-0.5)),
+                            KeyCode::Char(']') => Some(Action::DiskInner(0.5)),
+                            KeyCode::Char('{') => Some(Action::DiskOuter(-0.5)),
+                            KeyCode::Char('}') => Some(Action::DiskOuter(0.5)),
+                            KeyCode::Char('n') => Some(Action::Randomise),
+                            KeyCode::Char('x') => Some(Action::RestoreLastGood),
+                            KeyCode::Char('S') => Some(Action::SaveState),
+                            KeyCode::Char('L') => Some(Action::LoadState),
+                            _ => None,
+                        };
+                        if let Some(action) = a {
+                            if !crate::input::apply(app, engine, action) {
+                                return Ok(());
                             }
-                            KeyCode::Char('r') => {
-                                let seed = app.params.seed;
-                                let cs = app.params.charset;
-                                app.params.apply_scene(app.params.scene.min(SCENES.len() - 1));
-                                app.params.seed = seed;
-                                app.params.charset = cs;
-                                app.msg = "scene reset".into();
-                            }
-                            KeyCode::Left => app.params.azim_deg -= 3.0,
-                            KeyCode::Right => app.params.azim_deg += 3.0,
-                            KeyCode::Up => app.params.elev_deg = (app.params.elev_deg + 3.0).min(89.0),
-                            KeyCode::Down => {
-                                app.params.elev_deg = (app.params.elev_deg - 3.0).max(-89.0)
-                            }
-                            KeyCode::Char('+') | KeyCode::Char('=') => match app.selected_param {
-                                Some(i) => app.params.adjust_editable(i, 1.0),
-                                None => app.params.cam_dist = (app.params.cam_dist * 0.9).max(3.5),
-                            },
-                            KeyCode::Char('-') | KeyCode::Char('_') => match app.selected_param {
-                                Some(i) => app.params.adjust_editable(i, -1.0),
-                                None => app.params.cam_dist = (app.params.cam_dist * 1.1).min(200.0),
-                            },
-                            KeyCode::Char('i') => {
-                                app.params.elev_deg = (app.params.elev_deg + 3.0).min(89.0)
-                            }
-                            KeyCode::Char('k') => {
-                                app.params.elev_deg = (app.params.elev_deg - 3.0).max(-89.0)
-                            }
-                            KeyCode::Char('d') => app.params.disk_on = !app.params.disk_on,
-                            KeyCode::Char('l') => app.params.lensing_on = !app.params.lensing_on,
-                            KeyCode::Char('b') => app.params.beaming_on = !app.params.beaming_on,
-                            KeyCode::Tab => {
-                                app.selected_param = match app.selected_param {
-                                    None => Some(0),
-                                    Some(i) if i + 1 < EDITABLE.len() => Some(i + 1),
-                                    _ => None,
-                                };
-                            }
-                            KeyCode::Char('n') => app.randomize(),
-                            KeyCode::Char('x') => app.restore(),
-                            KeyCode::Char('s') => {
-                                app.params.supersample =
-                                    app.params.supersample % 3 + 1;
-                                app.msg = format!("supersample {}", app.params.supersample);
-                            }
-                            KeyCode::Char('v') => {
-                                let next = match engine.info.preset {
-                                    crate::params::ResPreset::Fast => {
-                                        crate::params::ResPreset::Default
-                                    }
-                                    crate::params::ResPreset::Default => {
-                                        crate::params::ResPreset::High
-                                    }
-                                    crate::params::ResPreset::High => crate::params::ResPreset::Fast,
-                                };
-                                let (w, h, _) = next.dims();
-                                engine.resize_field(w, h);
-                                app.params.field_w = w;
-                                app.params.field_h = h;
-                                app.msg = format!("resolution preset {}", next.name());
-                            }
-                            KeyCode::Char('g') => {
-                                app.params.charset = app.params.charset.next();
-                                app.msg = format!("charset {}", app.params.charset.name());
-                            }
-                            KeyCode::Char('c') => {
-                                app.params.colormap =
-                                    (app.params.colormap + 1) % crate::color::COLORMAPS.len();
-                            }
-                            KeyCode::Char('m') => {
-                                let idx = if app.params.scene == usize::MAX {
-                                    0
-                                } else {
-                                    (app.params.scene + 1) % SCENES.len()
-                                };
-                                let keep_seed = app.params.seed;
-                                let cs = app.params.charset;
-                                let cmap = app.params.colormap;
-                                app.params.apply_scene(idx);
-                                app.params.seed = keep_seed;
-                                app.params.charset = cs;
-                                app.params.colormap = cmap;
-                                app.msg = format!("scene {}", SCENES[idx].name);
-                            }
-                            KeyCode::Char('[') => {
-                                app.params.r_in = (app.params.r_in - 0.5).max(2.5);
-                            }
-                            KeyCode::Char(']') => {
-                                app.params.r_in = (app.params.r_in + 0.5).min(app.params.r_out - 0.5);
-                            }
-                            KeyCode::Char('{') => {
-                                app.params.r_out = (app.params.r_out - 0.5).max(app.params.r_in + 0.5);
-                            }
-                            KeyCode::Char('}') => {
-                                app.params.r_out = (app.params.r_out + 0.5).min(60.0);
-                            }
-                            KeyCode::Char('S') => app.save(),
-                            KeyCode::Char('L') => app.load(),
-                            _ => {}
                         }
                     }
                 }
                 Event::Mouse(m) => match m.kind {
                     MouseEventKind::Drag(MouseButton::Left) => {
-                        app.params.azim_deg += m.column as f32 * 0.15;
-                        app.params.elev_deg = (app.params.elev_deg - m.row as f32 * 0.15).clamp(-89.0, 89.0);
+                        let _ = crate::input::apply(
+                            app,
+                            engine,
+                            crate::input::Action::Orbit(
+                                m.column as f32 * 0.15,
+                                -(m.row as f32) * 0.15,
+                            ),
+                        );
                     }
                     MouseEventKind::ScrollUp => {
-                        app.params.cam_dist = (app.params.cam_dist * 0.92).max(3.5);
+                        let _ = crate::input::apply(
+                            app,
+                            engine,
+                            crate::input::Action::Zoom(0.92),
+                        );
                     }
                     MouseEventKind::ScrollDown => {
-                        app.params.cam_dist = (app.params.cam_dist * 1.08).min(200.0);
+                        let _ = crate::input::apply(
+                            app,
+                            engine,
+                            crate::input::Action::Zoom(1.08),
+                        );
                     }
                     _ => {}
                 },

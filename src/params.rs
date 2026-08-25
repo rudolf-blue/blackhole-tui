@@ -244,6 +244,12 @@ fn norm3(a: [f32; 3]) -> [f32; 3] {
     [a[0] / l, a[1] / l, a[2] / l]
 }
 
+impl Params {
+    pub fn editable_len() -> usize {
+        EDITABLE.len()
+    }
+}
+
 pub const EDITABLE: [&str; 10] = [
     "fov", "cam_dist", "elevation", "azimuth", "r_in", "r_out", "noise", "exposure", "glow",
     "orbit_rate",

@@ -211,6 +211,28 @@ fn storage_entry(binding: u32, read_only: bool) -> wgpu::BindGroupLayoutEntry {
     }
 }
 
+fn sampler_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    }
+}
+
+fn texture_sampled_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
+    wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    }
+}
+
 fn make_module(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderModule {
     device.create_shader_module(wgpu::ShaderModuleDescriptor {
         label: Some(label),
@@ -263,6 +285,8 @@ pub struct Engine {
     pub device: wgpu::Device,
     pub queue: wgpu::Queue,
     pub info: GpuInfo,
+    pub(crate) instance: wgpu::Instance,
+    pub(crate) adapter: wgpu::Adapter,
 
     pipelines: Pipelines,
     trace_bgl: wgpu::BindGroupLayout,
@@ -297,6 +321,16 @@ pub struct Engine {
     ts_read: Option<Readback>,
     last_gpu_ms: Option<f32>,
     gpu_pending: bool,
+
+    present_bgl: wgpu::BindGroupLayout,
+    present_uni: Option<wgpu::Buffer>,
+    present_tex: Option<(wgpu::Texture, [u32; 2])>,
+    present_bg: Option<wgpu::BindGroup>,
+    present_cmap: Option<usize>,
+    present_sampler: Option<wgpu::Sampler>,
+    present_pipeline: Option<wgpu::ComputePipeline>,
+    blit_target_encodes: Option<wgpu::RenderPipeline>,
+    blit_shader_encodes: Option<wgpu::RenderPipeline>,
 }
 
 impl Engine {
@@ -603,10 +637,30 @@ impl Engine {
             max_storage_mb,
         };
 
+        let present_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+            label: Some("present-bgl"),
+            entries: &[
+                uniform_entry(0),
+                storage_entry(1, true),
+                wgpu::BindGroupLayoutEntry {
+                    binding: 2,
+                    visibility: wgpu::ShaderStages::COMPUTE,
+                    ty: wgpu::BindingType::StorageTexture {
+                        access: wgpu::StorageTextureAccess::WriteOnly,
+                        format: wgpu::TextureFormat::Rgba8Unorm,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                    },
+                    count: None,
+                },
+            ],
+        });
+
         Ok(Self {
             device,
             queue,
             info,
+            instance,
+            adapter,
             pipelines,
             trace_bgl,
             ds_bgl,
@@ -636,6 +690,15 @@ impl Engine {
             ts_read,
             last_gpu_ms: None,
             gpu_pending: false,
+            present_bgl,
+            present_uni: None,
+            present_tex: None,
+            present_bg: None,
+            present_cmap: None,
+            present_sampler: None,
+            present_pipeline: None,
+            blit_target_encodes: None,
+            blit_shader_encodes: None,
         })
     }
 
@@ -895,5 +958,278 @@ fn field_usage_flags(uma: bool) -> wgpu::BufferUsages {
         base | wgpu::BufferUsages::MAP_READ
     } else {
         base
+    }
+}
+
+fn colormap_wgsl(idx: usize) -> String {
+    let stops = crate::color::colormap_stops(idx);
+    let mut items = String::new();
+    for (t, c) in stops {
+        items.push_str(&format!("vec4<f32>({t}, {}, {}, {}), ", c[0], c[1], c[2]));
+    }
+    format!(
+        "const STOPS: array<vec4<f32>, {n}> = array({items});",
+        n = stops.len(),
+        items = items
+    )
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct PresentUniforms {
+    res: [u32; 2],
+    exposure: f32,
+    _pad: u32,
+    _p: [u32; 2],
+}
+
+const PRESENT_WGSL: &str = include_str!("wgsl/present.wgsl");
+const BLIT_WGSL: &str = r"
+struct VOut {
+    @builtin(position) pos: vec4<f32>,
+    @location(0) uv: vec2<f32>,
+};
+
+@vertex
+fn vs(@builtin(vertex_index) vi: u32) -> VOut {
+    // Fullscreen triangle covering the target; uv extends past [0,1] offscreen.
+    var o: VOut;
+    let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
+    o.pos = vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
+    o.uv = uv;
+    return o;
+}
+
+@group(0) @binding(0) var samp : sampler;
+@group(0) @binding(1) var tex : texture_2d<f32>;
+
+@fragment
+fn fs(in: VOut) -> @location(0) vec4<f32> {
+    var c = textureSample(tex, samp, in.uv).rgb;
+    {ENCODE}
+    return vec4<f32>(c, 1.0);
+}
+";
+
+pub const MAX_WINDOW_DIMENSION: u32 = 3840;
+
+impl Engine {
+    pub fn ensure_present(&mut self, exposure: f32, cmap_idx: usize) {
+        let (w, h) = (self.field_w, self.field_h);
+        let rebuild_tex = match &self.present_tex {
+            Some((_, dims)) => *dims != [w, h],
+            None => true,
+        };
+        let src = PRESENT_WGSL
+            .replace("{COLORMAP_N}", &format!("{}", crate::color::colormap_stops(cmap_idx).len()))
+            .replace("{COLORMAP_DATA}", &colormap_wgsl(cmap_idx));
+        let needs_pipeline = self.present_pipeline.is_none() || self.present_cmap != Some(cmap_idx);
+        if needs_pipeline {
+            let module = make_module(&self.device, "present", &src);
+            let layout = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                immediate_size: 0,
+                label: Some("present-pl"),
+                bind_group_layouts: &[Some(&self.present_bgl)],
+            });
+            self.present_pipeline = Some(
+                self.device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                    label: Some("present-pipe"),
+                    layout: Some(&layout),
+                    module: &module,
+                    entry_point: Some("main"),
+                    compilation_options: Default::default(),
+                    cache: None,
+                }),
+            );
+            self.present_cmap = Some(cmap_idx);
+        }
+        if rebuild_tex || self.present_bg.is_none() || self.present_uni.is_none() {
+            let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("present-color"),
+                size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::STORAGE_BINDING
+                    | wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            if self.present_uni.is_none() {
+                self.present_uni = Some(self.device.create_buffer(&wgpu::BufferDescriptor {
+                    label: Some("present-uni"),
+                    size: std::mem::size_of::<PresentUniforms>() as u64,
+                    usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                    mapped_at_creation: false,
+                }));
+            }
+            if self.present_sampler.is_none() {
+                self.present_sampler =
+                    Some(self.device.create_sampler(&wgpu::SamplerDescriptor::default()));
+            }
+            self.present_bg = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("present-bg"),
+                layout: &self.present_pipeline.as_ref().unwrap().get_bind_group_layout(0),
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.present_uni.as_ref().unwrap().as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.field_buf.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: wgpu::BindingResource::TextureView(&view),
+                    },
+                ],
+            }));
+            self.present_tex = Some((tex, [w, h]));
+        }
+        let uni = PresentUniforms {
+            res: [w, h],
+            exposure,
+            _pad: 0,
+            _p: [0, 0],
+        };
+        self.queue.write_buffer(
+            self.present_uni.as_ref().unwrap(),
+            0,
+            bytemuck::bytes_of(&uni),
+        );
+    }
+
+    fn ensure_blits(&mut self) {
+        if self.blit_target_encodes.is_some() {
+            return;
+        }
+        let encode = "";
+        let gamma = r"
+    c = mix(c * 12.92, pow(max(c, vec3<f32>(0.0031308)), vec3<f32>(1.0 / 2.4)) * 1.055 - vec3<f32>(0.055), step(vec3<f32>(0.0031308), c));
+";
+        for (pipe_slot, enc) in [
+            (&mut self.blit_target_encodes, encode),
+            (&mut self.blit_shader_encodes, gamma),
+        ] {
+            let src = BLIT_WGSL.replace("{ENCODE}", enc);
+            let module = make_module(&self.device, "blit", &src);
+            let bgl = self.device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+                label: Some("blit-bgl"),
+                entries: &[
+                    sampler_entry(0),
+                    texture_sampled_entry(1),
+                ],
+            });
+            let pl = self.device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+                immediate_size: 0,
+                label: Some("blit-pl"),
+                bind_group_layouts: &[Some(&bgl)],
+            });
+            *pipe_slot = Some(
+                self.device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                    label: Some("blit-pipe"),
+                    layout: Some(&pl),
+                    vertex: wgpu::VertexState {
+                        module: &module,
+                        entry_point: Some("vs"),
+                        compilation_options: Default::default(),
+                        buffers: &[],
+                    },
+                    fragment: Some(wgpu::FragmentState {
+                        module: &module,
+                        entry_point: Some("fs"),
+                        compilation_options: Default::default(),
+                        targets: &[Some(wgpu::ColorTargetState {
+                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            blend: None,
+                            write_mask: wgpu::ColorWrites::ALL,
+                        })],
+                    }),
+                    primitive: wgpu::PrimitiveState::default(),
+                    depth_stencil: None,
+                    multisample: wgpu::MultisampleState::default(),
+                    multiview_mask: None,
+                    cache: None,
+                }),
+            );
+        }
+    }
+
+    pub fn encode_trace(&mut self, enc: &mut wgpu::CommandEncoder, params: &Params, time: f32) {
+        let u = uniforms_from(params, time, self.field_w, self.field_h);
+        self.queue.write_buffer(&self.trace_uni, 0, bytemuck::bytes_of(&u));
+        let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+            label: Some("trace-window"),
+            timestamp_writes: None,
+        });
+        pass.set_pipeline(&self.pipelines.trace);
+        pass.set_bind_group(0, &self.trace_bg, &[]);
+        pass.dispatch_workgroups(self.field_w.div_ceil(8), self.field_h.div_ceil(8), 1);
+    }
+
+    pub fn encode_present(
+        &mut self,
+        enc: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        target_encodes_srgb: bool,
+    ) {
+        self.ensure_blits();
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("present-pass"),
+                timestamp_writes: None,
+            });
+            pass.set_pipeline(self.present_pipeline.as_ref().expect("ensure_present first"));
+            pass.set_bind_group(0, self.present_bg.as_ref().unwrap(), &[]);
+            let (w, h) = (self.field_w.div_ceil(8), self.field_h.div_ceil(8));
+            pass.dispatch_workgroups(w, h, 1);
+        }
+        let pipe = if target_encodes_srgb {
+            self.blit_target_encodes.as_ref().unwrap()
+        } else {
+            self.blit_shader_encodes.as_ref().unwrap()
+        };
+        let bg = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("blit-bg"),
+            layout: &pipe.get_bind_group_layout(0),
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::Sampler(
+                        self.present_sampler.as_ref().unwrap(),
+                    ),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(
+                        &self.present_tex.as_ref().unwrap().0.create_view(
+                            &wgpu::TextureViewDescriptor::default(),
+                        ),
+                    ),
+                },
+            ],
+        });
+        let mut rp = enc.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("blit-pass"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view,
+                resolve_target: None,
+                depth_slice: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color::BLACK),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: None,
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        rp.set_pipeline(pipe);
+        rp.set_bind_group(0, &bg, &[]);
+        rp.draw(0..3, 0..1);
     }
 }
