@@ -1,0 +1,7 @@
+target/
+out/
+state.bhs
+*.png
+*.gif
+!img/*
+.DS_Store
