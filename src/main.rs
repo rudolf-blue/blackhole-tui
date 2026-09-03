@@ -170,7 +170,6 @@ fn real_main() -> i32 {
     params.field_w = cli.width.unwrap_or(pw);
     params.field_h = cli.height.unwrap_or(ph);
     params.supersample = cli.supersample.unwrap_or(pss);
-    params.preset_name = preset.name();
     drop(info_engine);
 
     if let Some(scene) = &cli.scene {
@@ -318,7 +317,7 @@ fn real_main() -> i32 {
             fullscreen: cli.fullscreen,
             vsync,
         };
-        let app = tui::App::new(params, preset.name());
+        let app = tui::App::new(params, preset);
         return match blackhole::window::run(engine, app, opts) {
             Ok(()) => 0,
             Err(e) => {
@@ -356,7 +355,7 @@ fn real_main() -> i32 {
         }
     } else {
         let colors = params.colors;
-        let mut app = tui::App::new(params, preset.name());
+        let mut app = tui::App::new(params, preset);
         app.steps_cap = cli.steps;
         match tui::run(engine, app, colors) {
             Ok(()) => 0,

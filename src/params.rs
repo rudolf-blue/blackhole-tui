@@ -70,6 +70,14 @@ impl ResPreset {
             ResPreset::High => "high",
         }
     }
+
+    pub fn next(self) -> ResPreset {
+        match self {
+            ResPreset::Fast => ResPreset::Default,
+            ResPreset::Default => ResPreset::High,
+            ResPreset::High => ResPreset::Fast,
+        }
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -99,7 +107,6 @@ pub struct Params {
     pub paused: bool,
     pub charset: Charset,
     pub colors: ColorMode,
-    pub preset_name: &'static str,
 }
 
 impl Default for Params {
@@ -130,7 +137,6 @@ impl Default for Params {
             paused: false,
             charset: Charset::Half,
             colors: ColorMode::Auto,
-            preset_name: "default",
         }
     }
 }
@@ -370,6 +376,7 @@ pub fn save_state(p: &Params, path: &std::path::Path) -> std::io::Result<()> {
          stars_on = {}\n\
          glow = {}\n\
          star_dens = {}\n\
+         nebula = {}\n\
          noise_amp = {}\n\
          exposure = {}\n\
          colormap = {}\n\
@@ -390,6 +397,7 @@ pub fn save_state(p: &Params, path: &std::path::Path) -> std::io::Result<()> {
         p.stars_on,
         p.glow,
         p.star_dens,
+        p.nebula,
         p.noise_amp,
         p.exposure,
         p.colormap,
@@ -433,6 +441,7 @@ pub fn load_state(p: &mut Params, path: &std::path::Path) -> Result<(), String> 
             "stars_on" => p.stars_on = v == "true",
             "glow" => p.glow = fv()?,
             "star_dens" => p.star_dens = fv()?,
+            "nebula" => p.nebula = fv()?,
             "noise_amp" => p.noise_amp = fv()?,
             "exposure" => p.exposure = fv()?,
             "colormap" => p.colormap = fv()? as usize,
@@ -449,6 +458,19 @@ pub fn load_state(p: &mut Params, path: &std::path::Path) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
+    use super::ResPreset;
+
+    #[test]
+    fn resolution_preset_cycles_through_all_three() {
+        let mut p = ResPreset::Fast;
+        let mut seen = Vec::new();
+        for _ in 0..3 {
+            p = p.next();
+            seen.push(p.name());
+        }
+        assert_eq!(seen, vec!["default", "high", "fast"], "v must visit every preset and wrap");
+    }
+
     use super::*;
 
     #[test]
@@ -481,6 +503,7 @@ mod tests {
             r_out: 24.0,
             colormap: 3,
             beaming_on: false,
+            nebula: 3.25,
             ..Params::default()
         };
         let dir = std::env::temp_dir().join("bhtui_state_test.bhs");
@@ -493,5 +516,6 @@ mod tests {
         assert_eq!(p.r_out, q.r_out);
         assert_eq!(p.colormap, q.colormap);
         assert_eq!(p.beaming_on, q.beaming_on);
+        assert_eq!(p.nebula, q.nebula);
     }
 }

@@ -1,6 +1,6 @@
 use crate::color::{assemble_cells, TermCell};
 use crate::engine::Engine;
-use crate::params::{load_state, save_state, Charset, ColorMode, Params, EDITABLE};
+use crate::params::{load_state, save_state, Charset, ColorMode, Params, EDITABLE, ResPreset};
 use crate::scenes::SCENES;
 use rand::{Rng, SeedableRng};
 use ratatui::{
@@ -29,13 +29,13 @@ pub struct App {
     pub snapshot: Option<Params>,
     pub rng: rand::rngs::StdRng,
     pub time: f32,
-    pub preset_name: &'static str,
+    pub preset: ResPreset,
     pub gpu_ms: Option<f32>,
     pub steps_cap: Option<u32>,
 }
 
 impl App {
-    pub fn new(params: Params, preset_name: &'static str) -> Self {
+    pub fn new(params: Params, preset: ResPreset) -> Self {
         let rng = rand::rngs::StdRng::seed_from_u64(params.seed);
         App {
             params,
@@ -51,7 +51,7 @@ impl App {
             snapshot: None,
             rng,
             time: 0.0,
-            preset_name,
+            preset,
             gpu_ms: None,
             steps_cap: None,
         }
@@ -176,7 +176,7 @@ pub fn draw(
         Line::from(format!(
             "{} | {} | gpu {}",
             readback,
-            app.preset_name,
+            app.preset.name(),
             app.gpu_ms.map_or_else(|| "n/a".to_string(), |v| format!("{v:.2} ms")),
         )),
         Line::from(format!(

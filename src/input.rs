@@ -100,15 +100,14 @@ pub fn apply(app: &mut App, engine: &mut Engine, a: Action) -> bool {
             app.msg = format!("supersample {}", p.supersample);
         }
         Action::CycleResolution => {
-            let next = match engine.info.preset {
-                ResPreset::Fast => ResPreset::Default,
-                ResPreset::Default => ResPreset::High,
-                ResPreset::High => ResPreset::Fast,
-            };
-            let (w, h, _) = next.dims();
+            let next = app.preset.next();
+            let (w, h, ss) = next.dims();
             engine.resize_field(w, h);
+            app.preset = next;
+            let p = &mut app.params;
             p.field_w = w;
             p.field_h = h;
+            p.supersample = ss;
             app.msg = format!("resolution preset {}", next.name());
         }
         Action::DiskInner(d) => p.r_in = (p.r_in + d).clamp(2.5, p.r_out - 0.5),

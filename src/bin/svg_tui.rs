@@ -119,7 +119,7 @@ fn run(args: Args) -> i32 {
             return 2;
         }
     };
-    let mut app = App::new(params.clone(), "default");
+    let mut app = App::new(params.clone(), blackhole::params::ResPreset::Default);
     app.steps = 42;
 
     let field_w = (u32::from(args.cols).saturating_sub(48)).max(10);
