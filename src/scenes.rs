@@ -8,7 +8,7 @@ pub struct Scene {
 pub const SCENES: [Scene; 10] = [
     Scene {
         name: "classic",
-        desc: "canonical lensed disk, slightly above edge-on",
+        desc: "canonical lensed disk, tilted 30 degrees off edge-on",
         hint: "far side arcs OVER the shadow; approaching side (left) beams brighter",
         develop_steps: 40,
     },
@@ -26,8 +26,8 @@ pub const SCENES: [Scene; 10] = [
     },
     Scene {
         name: "no_lensing",
-        desc: "straight-line rays (GR switched off)",
-        hint: "disk collapses to a plain ellipse - no arc, no shadow edge glow",
+        desc: "straight-line rays: the same scene with gravity not bending light",
+        hint: "the disk is a plain ellipse - no far-side arc, no photon ring, and the background cloud is undistorted",
         develop_steps: 20,
     },
     Scene {
@@ -45,7 +45,7 @@ pub const SCENES: [Scene; 10] = [
     Scene {
         name: "bare_shadow",
         desc: "disk off, starfield on",
-        hint: "pure shadow silhouette; watch stars smear around the Einstein ring",
+        hint: "pure silhouette; watch the background cloud stretch into arcs around the shadow",
         develop_steps: 20,
     },
     Scene {
@@ -56,14 +56,14 @@ pub const SCENES: [Scene; 10] = [
     },
     Scene {
         name: "inner_annulus",
-        desc: "narrow bright annulus r=6..9",
+        desc: "narrow bright annulus r=6..9, tilted well open",
         hint: "higher-order images: the annulus repeats as rings stacked near the shadow",
         develop_steps: 30,
     },
     Scene {
         name: "newtonian",
         desc: "instructive failure: no lensing, no beaming",
-        hint: "what Newton would see: a flat ellipse, no shadow, no arcs, no asymmetry",
+        hint: "what Newton would see: a flat ellipse and a small dark sphere - no arcs, no ring, no asymmetry",
         develop_steps: 20,
     },
 ];

@@ -90,6 +90,7 @@ pub struct Params {
     pub stars_on: bool,
     pub glow: f32,
     pub star_dens: f32,
+    pub nebula: f32,
     pub noise_amp: f32,
     pub exposure: f32,
     pub colormap: usize,
@@ -120,6 +121,7 @@ impl Default for Params {
             stars_on: true,
             glow: 0.05,
             star_dens: 0.30,
+            nebula: 0.0,
             noise_amp: 0.15,
             exposure: 1.4,
             colormap: 0,
@@ -147,46 +149,87 @@ impl Params {
             ..Params::default()
         };
         match idx {
-            0 => {}
+            0 => {
+                self.elev_deg = 30.0;
+                self.fov_deg = 28.0;
+                self.r_out = 15.0;
+                self.glow = 0.03;
+                self.nebula = 1.5;
+                self.exposure = 2.0;
+            }
             1 => {
                 self.elev_deg = 0.0;
+                self.fov_deg = 22.0;
+                self.glow = 0.03;
+                self.nebula = 1.5;
+                self.exposure = 2.0;
             }
             2 => {
                 self.elev_deg = 85.0;
+                self.fov_deg = 36.0;
+                self.r_out = 14.0;
                 self.glow = 0.03;
+                self.nebula = 1.2;
+                self.exposure = 2.0;
             }
             3 => {
                 self.lensing_on = false;
+                self.elev_deg = 30.0;
+                self.fov_deg = 28.0;
+                self.r_out = 15.0;
+                self.glow = 0.03;
+                self.nebula = 1.5;
+                self.exposure = 2.0;
             }
             4 => {
                 self.beaming_on = false;
+                self.elev_deg = 30.0;
+                self.fov_deg = 28.0;
+                self.r_out = 15.0;
+                self.glow = 0.03;
+                self.nebula = 1.5;
+                self.exposure = 2.0;
             }
             5 => {
                 self.cam_dist = 9.0;
                 self.fov_deg = 95.0;
                 self.elev_deg = 20.0;
+                self.nebula = 1.0;
+                self.exposure = 2.0;
             }
             6 => {
                 self.disk_on = false;
                 self.stars_on = true;
                 self.glow = 0.02;
+                self.nebula = 8.0;
+                self.exposure = 3.0;
             }
             7 => {
                 self.disk_on = false;
                 self.fov_deg = 14.0;
-                self.glow = 2.2;
-                self.stars_on = false;
+                self.glow = 0.04;
+                self.stars_on = true;
+                self.nebula = 6.0;
+                self.exposure = 2.0;
                 self.supersample = self.supersample.max(2);
             }
             8 => {
                 self.r_out = 9.0;
-                self.elev_deg = 15.0;
-                self.exposure = 1.0;
+                self.elev_deg = 60.0;
+                self.fov_deg = 25.0;
+                self.glow = 0.03;
+                self.nebula = 1.5;
+                self.exposure = 2.0;
             }
             9 => {
                 self.lensing_on = false;
                 self.beaming_on = false;
-                self.elev_deg = 25.0;
+                self.elev_deg = 30.0;
+                self.fov_deg = 28.0;
+                self.r_out = 15.0;
+                self.glow = 0.03;
+                self.nebula = 1.5;
+                self.exposure = 2.0;
             }
             _ => {}
         }

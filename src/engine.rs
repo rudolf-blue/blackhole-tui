@@ -22,7 +22,7 @@ pub struct Uniforms {
     pub esc_r: f32,
     pub max_steps: f32,
     pub star_dens: f32,
-    pub _pad: f32,
+    pub nebula: f32,
 }
 
 #[repr(C)]
@@ -83,6 +83,7 @@ const HAM_WGSL: &str = include_str!("wgsl/hamilton.wgsl");
 
 struct Pipelines {
     trace: wgpu::ComputePipeline,
+    trace_flat: wgpu::ComputePipeline,
     downsample: wgpu::ComputePipeline,
     probe: wgpu::ComputePipeline,
     hamilton: wgpu::ComputePipeline,
@@ -277,7 +278,7 @@ fn uniforms_from(params: &Params, time: f32, w: u32, h: u32) -> Uniforms {
         esc_r,
         max_steps: 600.0,
         star_dens: params.star_dens,
-        _pad: 0.0,
+        nebula: if params.stars_on { params.nebula } else { 0.0 },
     }
 }
 
@@ -414,9 +415,16 @@ impl Engine {
             .replace("{STEP_H}", &format!("{step_h}"))
             .replace("{STEP_C}", &format!("{step_c}"))
             .replace("{STEP_MAX}", &format!("{step_max}"));
+        let trace_flat_src = TRACE_WGSL
+            .replace("{CURVE}", "0.0")
+            .replace("{STEP_H}", &format!("{step_h}"))
+            .replace("{STEP_C}", &format!("{step_c}"))
+            .replace("{STEP_MAX}", &format!("{step_max}"))
+            .replace("{MAXCAP}", "8192");
         let ham_src = HAM_WGSL.replace("{CURVE}", &curve_s);
 
         let mod_trace = make_module(&device, "trace", &trace_src);
+        let mod_trace_flat = make_module(&device, "trace-flat", &trace_flat_src);
         let mod_ds = make_module(&device, "downsample", DS_WGSL);
         let mod_probe = make_module(&device, "probe", &probe_src);
         let mod_ham = make_module(&device, "hamilton", &ham_src);
@@ -460,6 +468,7 @@ impl Engine {
         };
         let pipelines = Pipelines {
             trace: mk_pipe("trace-pipe", &mod_trace, &pl_trace),
+            trace_flat: mk_pipe("trace-flat-pipe", &mod_trace_flat, &pl_trace),
             downsample: mk_pipe("ds-pipe", &mod_ds, &pl_ds),
             probe: mk_pipe("probe-pipe", &mod_probe, &pl_probe),
             hamilton: mk_pipe("ham-pipe", &mod_ham, &pl_probe),
@@ -823,7 +832,7 @@ impl Engine {
                 label: Some("trace+downsample"),
                 timestamp_writes: tw,
             });
-            pass.set_pipeline(&self.pipelines.trace);
+            pass.set_pipeline(self.trace_pipeline(params));
             pass.set_bind_group(0, &self.trace_bg, &[]);
             pass.dispatch_workgroups(self.field_w.div_ceil(8), self.field_h.div_ceil(8), 1);
             pass.set_pipeline(&self.pipelines.downsample);
@@ -872,7 +881,7 @@ impl Engine {
                 label: Some("trace-still"),
                 timestamp_writes: None,
             });
-            pass.set_pipeline(&self.pipelines.trace);
+            pass.set_pipeline(self.trace_pipeline(params));
             pass.set_bind_group(0, &self.trace_bg, &[]);
             pass.dispatch_workgroups(self.field_w.div_ceil(8), self.field_h.div_ceil(8), 1);
         }
@@ -1158,6 +1167,14 @@ impl Engine {
         }
     }
 
+    fn trace_pipeline(&self, params: &Params) -> &wgpu::ComputePipeline {
+        if params.lensing_on {
+            &self.pipelines.trace
+        } else {
+            &self.pipelines.trace_flat
+        }
+    }
+
     pub fn encode_trace(&mut self, enc: &mut wgpu::CommandEncoder, params: &Params, time: f32) {
         let u = uniforms_from(params, time, self.field_w, self.field_h);
         self.queue.write_buffer(&self.trace_uni, 0, bytemuck::bytes_of(&u));
@@ -1165,7 +1182,7 @@ impl Engine {
             label: Some("trace-window"),
             timestamp_writes: None,
         });
-        pass.set_pipeline(&self.pipelines.trace);
+        pass.set_pipeline(self.trace_pipeline(params));
         pass.set_bind_group(0, &self.trace_bg, &[]);
         pass.dispatch_workgroups(self.field_w.div_ceil(8), self.field_h.div_ceil(8), 1);
     }

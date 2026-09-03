@@ -17,7 +17,7 @@ struct U {
     esc_r     : f32,
     max_steps : f32,
     star_dens : f32,
-    _pad      : f32,
+    nebula    : f32,
 };
 
 @group(0) @binding(0) var<uniform> u : U;
@@ -49,9 +49,49 @@ fn vnoise(pIn: vec2<f32>) -> f32 {
     return mix(mix(a, b, w.x), mix(c, d, w.x), w.y);
 }
 
+fn vnoise3(pIn: vec3<f32>) -> f32 {
+    let i = floor(pIn);
+    let f = fract(pIn);
+    let w = f * f * (3.0 - 2.0 * f);
+    let c000 = hash31(i);
+    let c100 = hash31(i + vec3<f32>(1.0, 0.0, 0.0));
+    let c010 = hash31(i + vec3<f32>(0.0, 1.0, 0.0));
+    let c110 = hash31(i + vec3<f32>(1.0, 1.0, 0.0));
+    let c001 = hash31(i + vec3<f32>(0.0, 0.0, 1.0));
+    let c101 = hash31(i + vec3<f32>(1.0, 0.0, 1.0));
+    let c011 = hash31(i + vec3<f32>(0.0, 1.0, 1.0));
+    let c111 = hash31(i + vec3<f32>(1.0, 1.0, 1.0));
+    let x00 = mix(c000, c100, w.x);
+    let x10 = mix(c010, c110, w.x);
+    let x01 = mix(c001, c101, w.x);
+    let x11 = mix(c011, c111, w.x);
+    return mix(mix(x00, x10, w.y), mix(x01, x11, w.y), w.z);
+}
+
+fn nebula_field(dir: vec3<f32>) -> f32 {
+    let q = dir * 11.0 + vec3<f32>(u.seed * 1.7);
+    var amp = 0.5;
+    var frq = 1.0;
+    var sum = 0.0;
+    for (var o: u32 = 0u; o < 5u; o++) {
+        sum += amp * vnoise3(q * frq);
+        frq *= 2.07;
+        amp *= 0.5;
+    }
+    let axis = normalize(vec3<f32>(0.31, 0.86, 0.40));
+    let band = 0.35 + 0.65 * exp(-3.4 * dot(dir, axis) * dot(dir, axis));
+    return sum * sum * band;
+}
+
 fn sky(dir: vec3<f32>) -> vec3<f32> {
     var col = vec3<f32>(u.glow);
     if ((u.flags & 8u) != 0u) {
+        if (u.nebula > 0.0) {
+            let nf = nebula_field(dir);
+            let tint = mix(vec3<f32>(0.24, 0.28, 0.62), vec3<f32>(0.76, 0.42, 0.30),
+                           clamp(nf * 1.6, 0.0, 1.0));
+            col += tint * (u.nebula * nf);
+        }
         let g  = dir * 43.0 + vec3<f32>(u.seed * 7.13);
         let id = floor(g);
         let f  = fract(g) - vec3<f32>(0.5);
@@ -86,7 +126,7 @@ struct Hit {
 fn shade_disk(rr: f32, pos: vec3<f32>, march_dir: vec3<f32>) -> Hit {
     var inten = pow(u.r_in / rr, 3.0);
     let ang = atan2(pos.y, pos.x);
-    let nz  = vnoise(vec2<f32>(rr * 1.9, ang * 2.5 + u.time * 0.4));
+    let nz  = vnoise3(vec3<f32>(cos(ang) * 2.5, sin(ang) * 2.5, rr * 1.9 + u.time * 0.4));
     inten = max(inten * (1.0 + u.noise_amp * (nz * 2.0 - 1.0)), 0.0);
 
     let rh     = pos / rr;
@@ -137,7 +177,7 @@ fn trace_ray(ro: vec3<f32>, rd: vec3<f32>) -> Hit {
         let sph = sin(phi);
         let zc  = r * (cph * e1.z + sph * e2.z);
 
-        if (!first && (u.flags & 1u) != 0u && z_prev * zc < 0.0 && (u.flags & 2u) != 0u) {
+        if (!first && (u.flags & 1u) != 0u && z_prev * zc < 0.0) {
             let t  = clamp(z_prev / (z_prev - zc), 0.0, 1.0);
             let um = mix(u_prev, uu, t);
             let rr = 1.0 / um;
