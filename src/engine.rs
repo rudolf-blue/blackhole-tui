@@ -332,6 +332,7 @@ pub struct Engine {
     present_pipeline: Option<wgpu::ComputePipeline>,
     blit_target_encodes: Option<wgpu::RenderPipeline>,
     blit_shader_encodes: Option<wgpu::RenderPipeline>,
+    blit_format: Option<wgpu::TextureFormat>,
 }
 
 impl Engine {
@@ -708,6 +709,7 @@ impl Engine {
             present_pipeline: None,
             blit_target_encodes: None,
             blit_shader_encodes: None,
+            blit_format: None,
         })
     }
 
@@ -1111,10 +1113,11 @@ impl Engine {
         );
     }
 
-    fn ensure_blits(&mut self) {
-        if self.blit_target_encodes.is_some() {
+    fn ensure_blits(&mut self, format: wgpu::TextureFormat) {
+        if self.blit_target_encodes.is_some() && self.blit_format == Some(format) {
             return;
         }
+        self.blit_format = Some(format);
         let encode = "";
         let gamma = r"
     c = mix(c * 12.92, pow(max(c, vec3<f32>(0.0031308)), vec3<f32>(1.0 / 2.4)) * 1.055 - vec3<f32>(0.055), step(vec3<f32>(0.0031308), c));
@@ -1152,7 +1155,7 @@ impl Engine {
                         entry_point: Some("fs"),
                         compilation_options: Default::default(),
                         targets: &[Some(wgpu::ColorTargetState {
-                            format: wgpu::TextureFormat::Rgba8Unorm,
+                            format,
                             blend: None,
                             write_mask: wgpu::ColorWrites::ALL,
                         })],
@@ -1192,8 +1195,9 @@ impl Engine {
         enc: &mut wgpu::CommandEncoder,
         view: &wgpu::TextureView,
         target_encodes_srgb: bool,
+        format: wgpu::TextureFormat,
     ) {
-        self.ensure_blits();
+        self.ensure_blits(format);
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
                 label: Some("present-pass"),

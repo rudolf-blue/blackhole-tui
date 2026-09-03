@@ -7,6 +7,7 @@ use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
+use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Fullscreen, Window};
 
 #[derive(Clone, Debug)]
@@ -84,7 +85,7 @@ pub fn render_offscreen(
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("offscreen") });
     engine.encode_trace(&mut enc, params, 0.0);
-    engine.encode_present(&mut enc, &view, false);
+    engine.encode_present(&mut enc, &view, false, wgpu::TextureFormat::Rgba8Unorm);
     enc.copy_texture_to_buffer(
         tex.as_image_copy(),
         wgpu::TexelCopyBufferInfo {
@@ -284,7 +285,12 @@ impl WindowState {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("window-frame") });
         self.engine.encode_trace(&mut enc, &self.app.params, self.app.time);
-        self.engine.encode_present(&mut enc, &view, self.target_encodes_srgb);
+        let format = self.config.as_ref().map_or(
+            wgpu::TextureFormat::Rgba8Unorm,
+            |c| c.format,
+        );
+        self.engine
+            .encode_present(&mut enc, &view, self.target_encodes_srgb, format);
         self.engine.queue.submit([enc.finish()]);
 
         if !self.app.params.paused {
@@ -333,11 +339,17 @@ impl ApplicationHandler for WindowState {
             window.set_fullscreen(Some(Fullscreen::Borderless(mon)));
         }
         let surface = unsafe {
-            let target =
-                wgpu::SurfaceTargetUnsafe::from_window(&window).expect("raw window handle");
+            let raw_display_handle = el
+                .display_handle()
+                .expect("event loop display handle")
+                .as_raw();
+            let raw_window_handle = window.window_handle().expect("raw window handle").as_raw();
             self.engine
                 .instance
-                .create_surface_unsafe(target)
+                .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
+                    raw_display_handle: Some(raw_display_handle),
+                    raw_window_handle,
+                })
                 .expect("surface creation failed")
         };
         self.surface = Some(surface);
