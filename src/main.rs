@@ -177,6 +177,8 @@ fn real_main() -> i32 {
             eprintln!("unknown scene \"{scene}\"; try --list-scenes");
             return 2;
         }
+    } else if cli.load.is_none() {
+        params.apply_scene(0);
     }
     if let Some(c) = &cli.colormap {
         match blackhole::color::COLORMAPS.iter().position(|n| *n == c.as_str()) {
