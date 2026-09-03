@@ -1,4 +1,4 @@
-use crate::params::{Params, ResPreset};
+use crate::params::Params;
 use crate::scenes::SCENES;
 use crate::tui::App;
 use crate::engine::Engine;
