@@ -158,6 +158,25 @@ fn wait_device(device: &wgpu::Device) {
         .expect("GPU poll failed");
 }
 
+fn make_staging_readback(
+    device: &wgpu::Device,
+    src: &wgpu::Buffer,
+    size: u64,
+    label: &str,
+) -> Readback {
+    let stage = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some(label),
+        size,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    Readback {
+        stage: Some(stage),
+        buffer: src.clone(),
+        size,
+    }
+}
+
 fn make_readback(
     device: &wgpu::Device,
     src: &wgpu::Buffer,
@@ -172,17 +191,7 @@ fn make_readback(
             size,
         }
     } else {
-        let stage = device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some(label),
-            size,
-            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
-            mapped_at_creation: false,
-        });
-        Readback {
-            stage: Some(stage),
-            buffer: src.clone(),
-            size,
-        }
+        make_staging_readback(device, src, size, label)
     }
 }
 
@@ -632,7 +641,7 @@ impl Engine {
                 usage: wgpu::BufferUsages::QUERY_RESOLVE | wgpu::BufferUsages::COPY_SRC,
                 mapped_at_creation: false,
             });
-            let ts_stage = make_readback(&device, &rb, 16, uma, "ts-stage");
+            let ts_stage = make_staging_readback(&device, &rb, 16, "ts-stage");
             (Some(q), Some(rb), Some(ts_stage))
         } else {
             (None, None, None)
