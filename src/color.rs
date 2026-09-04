@@ -92,41 +92,109 @@ fn cube_level(i: usize) -> u8 {
     [0u8, 95, 135, 175, 215, 255][i]
 }
 
-pub fn quantize256(rgb: [f32; 3], bayer: f32) -> u8 {
-    let d = (bayer - 0.5) * 24.0;
-    let target = [
-        (rgb[0] * 255.0 + d).clamp(0.0, 255.0),
-        (rgb[1] * 255.0 + d).clamp(0.0, 255.0),
-        (rgb[2] * 255.0 + d).clamp(0.0, 255.0),
-    ];
+fn oklab_of(rgb: [f32; 3]) -> [f32; 3] {
+    let lin = |c: f32| {
+        let c = c / 255.0;
+        if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
+    };
+    let (r, g, b) = (lin(rgb[0]), lin(rgb[1]), lin(rgb[2]));
+    let l = (0.412_221_47 * r + 0.536_332_54 * g + 0.051_445_995 * b).cbrt();
+    let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+    let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+    [
+        0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+        1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+        0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_77 * s,
+    ]
+}
+
+pub fn palette256_rgb(i: u8) -> [u8; 3] {
+    if (16..232).contains(&i) {
+        let k = usize::from(i - 16);
+        [cube_level(k / 36), cube_level((k % 36) / 6), cube_level(k % 6)]
+    } else {
+        let v = 8 + 10 * (i.saturating_sub(232));
+        [v, v, v]
+    }
+}
+
+fn palette_oklab() -> &'static [[f32; 3]; 240] {
+    static TABLE: std::sync::OnceLock<[[f32; 3]; 240]> = std::sync::OnceLock::new();
+    TABLE.get_or_init(|| {
+        let mut t = [[0.0f32; 3]; 240];
+        for (k, slot) in t.iter_mut().enumerate() {
+            let c = palette256_rgb(16 + k as u8);
+            *slot = oklab_of([f32::from(c[0]), f32::from(c[1]), f32::from(c[2])]);
+        }
+        t
+    })
+}
+
+const PARTNER_CHROMA_PENALTY: f32 = 0.5;
+
+fn nearest_palette(lab: [f32; 3], exclude: Option<u8>) -> u8 {
+    let anchor = exclude.map(|i| palette_oklab()[usize::from(i - 16)]);
     let mut best = 16u8;
     let mut best_d = f32::INFINITY;
-    for ri in 0..6usize {
-        for gi in 0..6usize {
-            for bi in 0..6usize {
-                let dr = target[0] - cube_level(ri) as f32;
-                let dg = target[1] - cube_level(gi) as f32;
-                let db = target[2] - cube_level(bi) as f32;
-                let dist = dr * dr + dg * dg + db * db;
-                if dist < best_d {
-                    best_d = dist;
-                    best = (16 + ri * 36 + gi * 6 + bi) as u8;
-                }
-            }
+    for (k, p) in palette_oklab().iter().enumerate() {
+        let idx = 16 + k as u8;
+        if Some(idx) == exclude {
+            continue;
         }
-    }
-    for g in 0..24usize {
-        let v = (8 + 10 * g) as f32;
-        let dr = target[0] - v;
-        let dg = target[1] - v;
-        let db = target[2] - v;
-        let dist = dr * dr + dg * dg + db * db;
-        if dist < best_d {
-            best_d = dist;
-            best = (232 + g) as u8;
+        let mut d = sq(lab[0] - p[0]) + sq(lab[1] - p[1]) + sq(lab[2] - p[2]);
+        if let Some(a) = anchor {
+            d += PARTNER_CHROMA_PENALTY * (sq(p[1] - a[1]) + sq(p[2] - a[2]));
+        }
+        if d < best_d {
+            best_d = d;
+            best = idx;
         }
     }
     best
+}
+
+pub fn quantize256(rgb: [f32; 3], bayer: f32) -> u8 {
+    let bin = |v: f32| ((v * 255.0).clamp(0.0, 255.0) as usize) >> 3;
+    let (a, b, frac) = quantize_lut()[(bin(rgb[0]) << 10) | (bin(rgb[1]) << 5) | bin(rgb[2])];
+    if bayer < f32::from(frac) / 255.0 { b } else { a }
+}
+
+fn quantize_lut() -> &'static [(u8, u8, u8)] {
+    static LUT: std::sync::OnceLock<Vec<(u8, u8, u8)>> = std::sync::OnceLock::new();
+    LUT.get_or_init(|| {
+        (0..32768usize)
+            .map(|i| {
+                let c = |k: usize| ((((i >> k) & 31) * 8 + 4) as f32) / 255.0;
+                let (a, b, frac) = quantize_pair([c(10), c(5), c(0)]);
+                (a, b, (frac * 255.0).round() as u8)
+            })
+            .collect()
+    })
+}
+
+pub fn quantize_pair(rgb: [f32; 3]) -> (u8, u8, f32) {
+    let target = oklab_of([
+        (rgb[0] * 255.0).clamp(0.0, 255.0),
+        (rgb[1] * 255.0).clamp(0.0, 255.0),
+        (rgb[2] * 255.0).clamp(0.0, 255.0),
+    ]);
+    let a = nearest_palette(target, None);
+    let la = palette_oklab()[usize::from(a - 16)];
+    let mirrored = [
+        2.0 * target[0] - la[0],
+        2.0 * target[1] - la[1],
+        2.0 * target[2] - la[2],
+    ];
+    let b = nearest_palette(mirrored, Some(a));
+    let lb = palette_oklab()[usize::from(b - 16)];
+    let ab = [lb[0] - la[0], lb[1] - la[1], lb[2] - la[2]];
+    let len2 = sq(ab[0]) + sq(ab[1]) + sq(ab[2]);
+    if len2 <= 1e-12 {
+        return (a, a, 0.0);
+    }
+    let at = [target[0] - la[0], target[1] - la[1], target[2] - la[2]];
+    let frac = ((at[0] * ab[0] + at[1] * ab[1] + at[2] * ab[2]) / len2).clamp(0.0, 1.0);
+    (a, b, frac)
 }
 
 pub fn cell_color(rgb: [f32; 3], x: u32, y: u32, mode: ColorMode) -> Color {
@@ -188,11 +256,14 @@ const QUAD_GLYPHS: [(u8, char); 16] = [
 ];
 
 const BRAILLE_BITS: [[u32; 2]; 4] = [
-    [1, 2],
-    [8, 16],
-    [64, 32],
-    [4, 128],
+    [0x01, 0x08],
+    [0x02, 0x10],
+    [0x04, 0x20],
+    [0x40, 0x80],
 ];
+
+const BRAILLE_FULL_AT: f32 = 0.9;
+const BRAILLE_DOT_GAMMA: f32 = 0.75;
 
 fn sub_at(sub: &[f32], sw: u32, sh: u32, x: u32, y: u32) -> [f32; 3] {
     let x = x.min(sw - 1);
@@ -225,8 +296,8 @@ pub fn assemble_cells(
                     let bot = rgb_of(sub_at(sub, sw, sh, base_x, base_y + 1), cmap, exposure);
                     out.push(TermCell {
                         ch: '\u{2580}',
-                        fg: cell_color(top, cx * 2, cy * 2, colors),
-                        bg: cell_color(bot, cx * 2 + 1, cy * 2, colors),
+                        fg: cell_color(top, cy * 2, cx, colors),
+                        bg: cell_color(bot, cy * 2 + 1, cx, colors),
                     });
                 }
                 Charset::Quad => {
@@ -286,43 +357,39 @@ pub fn assemble_cells(
                     let ch = QUAD_GLYPHS[best_mask as usize].1;
                     out.push(TermCell {
                         ch,
-                        fg: cell_color(best_fg, cx * 2, cy * 2, colors),
-                        bg: cell_color(best_bg, cx * 2 + 1, cy * 2 + 1, colors),
+                        fg: cell_color(best_fg, cx, cy, colors),
+                        bg: cell_color(best_bg, cx, cy, colors),
                     });
                 }
                 Charset::Braille => {
-                    let mut acc = [0.0f32; 3];
-                    let mut lum_sum = 0.0;
-                    let mut lums = [[0.0f32; 2]; 4];
-                    for (ry, row) in BRAILLE_BITS.iter().enumerate() {
-                        for (rx, _bit) in row.iter().enumerate() {
-                            let c = rgb_of(
-                                sub_at(sub, sw, sh, base_x + rx as u32, base_y + ry as u32),
-                                cmap,
-                                exposure,
-                            );
-                            let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
-                            lum_sum += l;
-                            acc[0] += c[0];
-                            acc[1] += c[1];
-                            acc[2] += c[2];
-                            if ry < 4 && rx < 2 {
-                                lums[ry][rx] = l;
-                            }
-                        }
-                    }
-                    let mean = lum_sum / 8.0;
+                    let mut lit_acc = [0.0f32; 3];
+                    let mut lit_n = 0u32;
                     let mut bits = 0u32;
                     for (ry, row) in BRAILLE_BITS.iter().enumerate() {
                         for (rx, bit) in row.iter().enumerate() {
-                            if lums[ry][rx] > mean {
+                            let sx = base_x + rx as u32;
+                            let sy = base_y + ry as u32;
+                            let c = rgb_of(sub_at(sub, sw, sh, sx, sy), cmap, exposure);
+                            let l = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+                            if l >= bayer4(sx, sy) * BRAILLE_FULL_AT {
                                 bits |= bit;
+                                lit_acc[0] += c[0];
+                                lit_acc[1] += c[1];
+                                lit_acc[2] += c[2];
+                                lit_n += 1;
                             }
                         }
                     }
+                    let fg = if lit_n == 0 {
+                        Color::Reset
+                    } else {
+                        let n = lit_n as f32;
+                        let lift = |v: f32| (v / n).powf(BRAILLE_DOT_GAMMA);
+                        cell_color([lift(lit_acc[0]), lift(lit_acc[1]), lift(lit_acc[2])], cx, cy, colors)
+                    };
                     out.push(TermCell {
                         ch: char::from_u32(0x2800 + bits).unwrap_or('\u{2800}'),
-                        fg: cell_color([acc[0] / 8.0, acc[1] / 8.0, acc[2] / 8.0], cx * 2, cy * 2, colors),
+                        fg,
                         bg: Color::Reset,
                     });
                 }
@@ -379,6 +446,100 @@ mod tests {
     fn quantize_prefers_exact_palette_values() {
         let idx = quantize256([0.5, 0.5, 0.5], 0.5);
         assert!((232..=255).contains(&idx));
+    }
+
+    fn uniform_field(sw: u32, sh: u32, v: f32) -> Vec<f32> {
+        vec![v; (sw * sh * 4) as usize]
+    }
+
+    fn idx(c: Color) -> u8 {
+        match c {
+            Color::Indexed(i) => i,
+            other => panic!("expected an indexed colour, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn half_charset_dither_is_unbiased_between_top_and_bottom() {
+        let (sw, sh) = (8u32, 8u32);
+        let sub = uniform_field(sw, sh, 0.12);
+        let cells = assemble_cells(&sub, sw, sh, 8, 4, Charset::Half, ColorMode::Color256, 0, 1.0);
+        let top: Vec<u8> = cells.iter().map(|c| idx(c.fg)).collect();
+        let bot: Vec<u8> = cells.iter().map(|c| idx(c.bg)).collect();
+        let mean = |v: &[u8]| v.iter().map(|&i| f64::from(i)).sum::<f64>() / v.len() as f64;
+        let (mt, mb) = (mean(&top), mean(&bot));
+        assert!((mt - mb).abs() < 0.2, "top/bottom dither bias: {mt:.2} vs {mb:.2}\n{top:?}\n{bot:?}");
+        let distinct = |v: &[u8]| { let mut v = v.to_vec(); v.sort_unstable(); v.dedup(); v.len() };
+        assert!(distinct(&top) > 1 && distinct(&bot) > 1, "no dithering at all");
+    }
+
+    #[test]
+    fn braille_uniform_black_is_blank_and_uniform_bright_is_full() {
+        let (sw, sh) = (2u32, 4u32);
+        let dark = assemble_cells(&uniform_field(sw, sh, 0.0), sw, sh, 1, 1, Charset::Braille, ColorMode::TrueColor, 3, 1.0);
+        assert_eq!(dark[0].ch, '\u{2800}');
+        let bright = assemble_cells(&uniform_field(sw, sh, 8.0), sw, sh, 1, 1, Charset::Braille, ColorMode::TrueColor, 3, 1.0);
+        assert_eq!(bright[0].ch, '\u{28FF}', "a saturated white cell must light all eight dots");
+    }
+
+    #[test]
+    fn braille_dot_count_tracks_brightness() {
+        let (sw, sh) = (2u32, 4u32);
+        let mut last = 0u32;
+        for step in 0..=20 {
+            let v = step as f32 * 0.15;
+            let c = assemble_cells(&uniform_field(sw, sh, v), sw, sh, 1, 1, Charset::Braille, ColorMode::TrueColor, 3, 1.0);
+            let n = (c[0].ch as u32 - 0x2800).count_ones();
+            assert!(n >= last, "dot count fell from {last} to {n} at v={v}");
+            last = n;
+        }
+        assert_eq!(last, 8);
+    }
+
+    #[test]
+    fn braille_dots_sit_where_the_subpixels_are() {
+        let (sw, sh) = (2u32, 4u32);
+        let expect: [[u32; 2]; 4] = [[0x01, 0x08], [0x02, 0x10], [0x04, 0x20], [0x40, 0x80]];
+        for y in 0..4u32 {
+            for x in 0..2u32 {
+                let mut sub = uniform_field(sw, sh, 0.0);
+                let o = ((y * sw + x) * 4) as usize;
+                sub[o] = 8.0;
+                sub[o + 1] = 8.0;
+                sub[o + 2] = 8.0;
+                let c = assemble_cells(&sub, sw, sh, 1, 1, Charset::Braille, ColorMode::TrueColor, 3, 1.0);
+                assert_eq!(c[0].ch as u32 - 0x2800, expect[y as usize][x as usize], "subpixel ({x},{y})");
+            }
+        }
+    }
+
+    #[test]
+    fn dark_purple_dithers_to_its_true_average() {
+        let target = [54.0f32, 20.0, 91.0];
+        let mut acc = [0.0f32; 3];
+        for y in 0..4 {
+            for x in 0..4 {
+                let i = quantize256([target[0] / 255.0, target[1] / 255.0, target[2] / 255.0], bayer4(x, y));
+                let c = palette256_rgb(i);
+                acc[0] += f32::from(c[0]);
+                acc[1] += f32::from(c[1]);
+                acc[2] += f32::from(c[2]);
+            }
+        }
+        let mean = [acc[0] / 16.0, acc[1] / 16.0, acc[2] / 16.0];
+        for k in 0..3 {
+            assert!((mean[k] - target[k]).abs() < 24.0, "channel {k}: mean {mean:?} vs {target:?}");
+        }
+    }
+
+    #[test]
+    fn lut_matches_the_exact_search_at_bin_centres() {
+        for &(r, g, b) in &[(4u8, 4u8, 4u8), (52, 20, 92), (132, 132, 132), (252, 244, 180), (4, 4, 92)] {
+            let rgb = [f32::from(r) / 255.0, f32::from(g) / 255.0, f32::from(b) / 255.0];
+            let (a, bb, frac) = quantize_pair(rgb);
+            assert_eq!(quantize256(rgb, 1.0), a, "bayer 1.0 must give the near entry for {rgb:?}");
+            assert_eq!(quantize256(rgb, 0.0), if frac > 0.0 { bb } else { a }, "bayer 0.0 must give the far entry for {rgb:?}");
+        }
     }
 
     #[test]
