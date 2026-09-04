@@ -115,6 +115,9 @@ struct Cli {
     /// window mode: render at physical-size x scale when --resolution unset
     #[argh(option, default = "1.0")]
     scale: f32,
+    /// append every raw terminal input event to this file (TUI diagnostics)
+    #[argh(option)]
+    input_log: Option<String>,
 }
 
 fn main() {
@@ -359,6 +362,15 @@ fn real_main() -> i32 {
         let colors = params.colors;
         let mut app = tui::App::new(params, preset);
         app.steps_cap = cli.steps;
+        if let Some(path) = &cli.input_log {
+            match std::fs::OpenOptions::new().create(true).append(true).open(path) {
+                Ok(f) => app.input_log = Some(f),
+                Err(e) => {
+                    eprintln!("cannot open --input-log {path}: {e}");
+                    return 1;
+                }
+            }
+        }
         match tui::run(engine, app, colors) {
             Ok(()) => 0,
             Err(e) => {

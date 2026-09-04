@@ -32,6 +32,7 @@ pub struct App {
     pub preset: ResPreset,
     pub gpu_ms: Option<f32>,
     pub steps_cap: Option<u32>,
+    pub input_log: Option<std::fs::File>,
 }
 
 impl App {
@@ -54,6 +55,7 @@ impl App {
             preset,
             gpu_ms: None,
             steps_cap: None,
+            input_log: None,
         }
     }
 
@@ -290,13 +292,12 @@ fn run_loop(
     app: &mut App,
     colors_mode: ColorMode,
 ) -> Result<(), String> {
-    use crossterm::event::{
-        poll, read, Event, KeyCode, KeyEventKind, KeyModifiers, MouseButton, MouseEventKind,
-    };
+    use crossterm::event::{poll, read, Event, KeyCode, KeyEventKind, KeyModifiers};
     let mut last_draw = std::time::Instant::now();
     let mut frames = 0u64;
     let mut window = last_draw;
     let mut frames_window = 0u64;
+    let mut mouse = MouseState::default();
     loop {
         let size = terminal.size().map_err(|e| e.to_string())?;
         let (gx, gy) = app.params.charset.grid();
@@ -361,7 +362,12 @@ fn run_loop(
             .map_err(|e| e.to_string())?;
 
         while poll(std::time::Duration::from_millis(4)).unwrap_or(false) {
-            match read().map_err(|e| e.to_string())? {
+            let ev = read().map_err(|e| e.to_string())?;
+            if let Some(log) = app.input_log.as_mut() {
+                use std::io::Write;
+                let _ = writeln!(log, "{ev:?}");
+            }
+            match ev {
                 Event::Key(k) => {
                     if k.kind == KeyEventKind::Press {
                         use crate::input::Action;
@@ -412,36 +418,171 @@ fn run_loop(
                         }
                     }
                 }
-                Event::Mouse(m) => match m.kind {
-                    MouseEventKind::Drag(MouseButton::Left) => {
-                        let _ = crate::input::apply(
-                            app,
-                            engine,
-                            crate::input::Action::Orbit(
-                                m.column as f32 * 0.15,
-                                -(m.row as f32) * 0.15,
-                            ),
-                        );
+                Event::Mouse(m) => {
+                    if let Some(action) = map_mouse(&mut mouse, m) {
+                        let _ = crate::input::apply(app, engine, action);
                     }
-                    MouseEventKind::ScrollUp => {
-                        let _ = crate::input::apply(
-                            app,
-                            engine,
-                            crate::input::Action::Zoom(0.92),
-                        );
-                    }
-                    MouseEventKind::ScrollDown => {
-                        let _ = crate::input::apply(
-                            app,
-                            engine,
-                            crate::input::Action::Zoom(1.08),
-                        );
-                    }
-                    _ => {}
-                },
+                }
                 Event::Resize(_, _) => {}
                 _ => {}
             }
         }
+        if let Some(action) = mouse.take_zoom() {
+            let _ = crate::input::apply(app, engine, action);
+        }
+    }
+}
+
+#[derive(Default, Debug, Clone, Copy)]
+pub struct MouseState {
+    last: Option<(u16, u16)>,
+    wheel: i32,
+}
+
+impl MouseState {
+    pub fn take_zoom(&mut self) -> Option<crate::input::Action> {
+        let n = std::mem::take(&mut self.wheel).clamp(-WHEEL_MAX_TICKS, WHEEL_MAX_TICKS);
+        if n == 0 {
+            None
+        } else {
+            Some(crate::input::Action::Zoom(WHEEL_TICK.powi(-n)))
+        }
+    }
+}
+
+pub const DRAG_AZ_PER_COL: f32 = 0.5;
+pub const DRAG_EL_PER_ROW: f32 = 1.0;
+pub const WHEEL_TICK: f32 = 1.04;
+pub const WHEEL_MAX_TICKS: i32 = 4;
+
+pub fn map_mouse(
+    st: &mut MouseState,
+    m: crossterm::event::MouseEvent,
+) -> Option<crate::input::Action> {
+    use crate::input::Action;
+    use crossterm::event::{MouseButton, MouseEventKind};
+    match m.kind {
+        MouseEventKind::Down(MouseButton::Left) => {
+            st.last = Some((m.column, m.row));
+            None
+        }
+        MouseEventKind::Drag(MouseButton::Left) => {
+            let here = (m.column, m.row);
+            let out = st.last.and_then(|(lc, lr)| {
+                let dx = f32::from(m.column) - f32::from(lc);
+                let dy = f32::from(m.row) - f32::from(lr);
+                if dx == 0.0 && dy == 0.0 {
+                    None
+                } else {
+                    Some(Action::Orbit(dx * DRAG_AZ_PER_COL, -dy * DRAG_EL_PER_ROW))
+                }
+            });
+            st.last = Some(here);
+            out
+        }
+        MouseEventKind::Up(_) => {
+            st.last = None;
+            None
+        }
+        MouseEventKind::ScrollUp => {
+            st.wheel += 1;
+            None
+        }
+        MouseEventKind::ScrollDown => {
+            st.wheel -= 1;
+            None
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod mouse_tests {
+    use super::*;
+    use crate::input::Action;
+    use crossterm::event::{KeyModifiers, MouseButton, MouseEvent, MouseEventKind};
+
+    fn ev(kind: MouseEventKind, column: u16, row: u16) -> MouseEvent {
+        MouseEvent { kind, column, row, modifiers: KeyModifiers::empty() }
+    }
+
+    #[test]
+    fn drag_up_raises_elevation_and_leaves_azimuth_alone() {
+        let mut st = MouseState::default();
+        assert_eq!(map_mouse(&mut st, ev(MouseEventKind::Down(MouseButton::Left), 10, 20)), None);
+        let a = map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 10, 17));
+        assert_eq!(a, Some(Action::Orbit(0.0, 3.0 * DRAG_EL_PER_ROW)));
+    }
+
+    #[test]
+    fn drag_right_spins_azimuth_positive_only() {
+        let mut st = MouseState::default();
+        map_mouse(&mut st, ev(MouseEventKind::Down(MouseButton::Left), 10, 20));
+        let a = map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 14, 20));
+        assert_eq!(a, Some(Action::Orbit(4.0 * DRAG_AZ_PER_COL, 0.0)));
+    }
+
+    #[test]
+    fn drag_deltas_chain_from_the_previous_event_not_the_press() {
+        let mut st = MouseState::default();
+        map_mouse(&mut st, ev(MouseEventKind::Down(MouseButton::Left), 0, 0));
+        map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 5, 0));
+        let a = map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 6, 0));
+        assert_eq!(a, Some(Action::Orbit(DRAG_AZ_PER_COL, 0.0)));
+    }
+
+    #[test]
+    fn drag_without_a_press_only_anchors() {
+        let mut st = MouseState::default();
+        assert_eq!(map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 40, 9)), None);
+        let a = map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 40, 8));
+        assert_eq!(a, Some(Action::Orbit(0.0, DRAG_EL_PER_ROW)));
+    }
+
+    #[test]
+    fn release_forgets_the_anchor() {
+        let mut st = MouseState::default();
+        map_mouse(&mut st, ev(MouseEventKind::Down(MouseButton::Left), 0, 0));
+        map_mouse(&mut st, ev(MouseEventKind::Up(MouseButton::Left), 30, 30));
+        assert_eq!(map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 60, 60)), None);
+    }
+
+    #[test]
+    fn wheel_ticks_fold_into_one_zoom_per_frame() {
+        let mut st = MouseState::default();
+        assert_eq!(st.take_zoom(), None);
+        for _ in 0..3 {
+            assert_eq!(map_mouse(&mut st, ev(MouseEventKind::ScrollUp, 3, 3)), None);
+        }
+        assert_eq!(st.take_zoom(), Some(Action::Zoom(WHEEL_TICK.powi(-3))));
+        assert_eq!(st.take_zoom(), None, "ticks must be consumed");
+        map_mouse(&mut st, ev(MouseEventKind::ScrollDown, 3, 3));
+        assert_eq!(st.take_zoom(), Some(Action::Zoom(WHEEL_TICK)));
+    }
+
+    #[test]
+    fn a_trackpad_flood_is_bounded_per_frame() {
+        let mut st = MouseState::default();
+        for _ in 0..60 {
+            map_mouse(&mut st, ev(MouseEventKind::ScrollUp, 3, 3));
+        }
+        assert_eq!(st.take_zoom(), Some(Action::Zoom(WHEEL_TICK.powi(-WHEEL_MAX_TICKS))));
+    }
+
+    #[test]
+    fn opposite_wheel_ticks_cancel() {
+        let mut st = MouseState::default();
+        for _ in 0..5 {
+            map_mouse(&mut st, ev(MouseEventKind::ScrollUp, 3, 3));
+            map_mouse(&mut st, ev(MouseEventKind::ScrollDown, 3, 3));
+        }
+        assert_eq!(st.take_zoom(), None);
+    }
+
+    #[test]
+    fn stationary_drag_reports_are_silent() {
+        let mut st = MouseState::default();
+        map_mouse(&mut st, ev(MouseEventKind::Down(MouseButton::Left), 7, 7));
+        assert_eq!(map_mouse(&mut st, ev(MouseEventKind::Drag(MouseButton::Left), 7, 7)), None);
     }
 }
