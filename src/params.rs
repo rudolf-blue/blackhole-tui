@@ -2,6 +2,8 @@ use crate::scenes::{scene_index, SCENES};
 
 pub const BCRIT: f64 = 5.196_152_422_706_632;
 
+pub const TIME_STEP: f32 = 0.06;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Charset {
     Half,

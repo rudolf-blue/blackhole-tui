@@ -29,7 +29,7 @@ pub fn run(engine: &mut Engine, params: &mut Params, opts: &HeadlessOpts) -> Res
     for step in 0..opts.steps {
         engine.render_frame(params, time);
         if !params.paused {
-            time += 0.06;
+            time += crate::params::TIME_STEP;
             params.azim_deg += params.orbit_rate;
         }
         let is_last = step + 1 == opts.steps;

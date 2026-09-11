@@ -59,6 +59,13 @@ impl App {
         }
     }
 
+    pub fn advance(&mut self) {
+        if !self.params.paused {
+            self.time += crate::params::TIME_STEP;
+            self.params.azim_deg += self.params.orbit_rate;
+        }
+    }
+
     pub fn randomize(&mut self) {
         self.snapshot = Some(self.params.clone());
         let p = &mut self.params;
@@ -340,10 +347,7 @@ fn run_loop(
         }
         frames += 1;
         frames_window += 1;
-        if !app.params.paused {
-            app.time += 0.06;
-            app.params.azim_deg += app.params.orbit_rate;
-        }
+        app.advance();
 
         let now = std::time::Instant::now();
         let dt = now.duration_since(last_draw).as_secs_f64();

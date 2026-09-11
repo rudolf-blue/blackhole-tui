@@ -39,7 +39,7 @@ pub fn apply(app: &mut App, engine: &mut Engine, a: Action) -> bool {
         Action::TogglePause => p.paused = !p.paused,
         Action::SingleStep => {
             p.paused = true;
-            app.time += 0.06;
+            app.time += crate::params::TIME_STEP;
             p.azim_deg += p.orbit_rate;
         }
         Action::SpeedHalve => p.orbit_rate /= 2.0,

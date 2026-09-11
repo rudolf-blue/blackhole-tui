@@ -318,10 +318,7 @@ impl WindowState {
             .encode_present(&mut enc, &view, self.target_encodes_srgb, format);
         self.engine.queue.submit([enc.finish()]);
 
-        if !self.app.params.paused {
-            self.app.time += 0.06;
-            self.app.params.azim_deg += self.app.params.orbit_rate;
-        }
+        self.app.advance();
         self.app.steps += 1;
         drop(frame);
     }
