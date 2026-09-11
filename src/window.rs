@@ -189,6 +189,8 @@ struct WindowState {
     next_frame: Instant,
     logged: Option<(u32, u32, &'static str)>,
     init_error: Option<String>,
+    hud_frames: u32,
+    hud_last: Instant,
     engine: Engine,
 }
 
@@ -320,7 +322,38 @@ impl WindowState {
 
         self.app.advance();
         self.app.steps += 1;
+        self.update_hud();
         drop(frame);
+    }
+
+    fn update_hud(&mut self) {
+        self.hud_frames += 1;
+        let dt = self.hud_last.elapsed().as_secs_f64();
+        if dt < 0.5 {
+            return;
+        }
+        self.app.fps = self.hud_frames as f64 / dt;
+        self.hud_frames = 0;
+        self.hud_last = Instant::now();
+
+        let p = &self.app.params;
+        let scene = if p.scene < crate::scenes::SCENES.len() {
+            crate::scenes::SCENES[p.scene].name
+        } else {
+            "custom"
+        };
+        let sel = match self.app.selected_param {
+            Some(i) => format!("  ·  {} = {:.3}", crate::params::EDITABLE[i], p.get_editable(i)),
+            None => String::new(),
+        };
+        let paused = if p.paused { "  ·  paused" } else { "" };
+        let title = format!(
+            "blackhole-tui  ·  {scene}  ·  {:.0} fps  ·  {}x{}{sel}{paused}",
+            self.app.fps, self.internal.0, self.internal.1
+        );
+        if let Some(w) = &self.window {
+            w.set_title(&title);
+        }
     }
 
     fn screenshot(&mut self) {
@@ -574,6 +607,8 @@ pub fn run(engine: Engine, app: App, opts: WindowOpts) -> Result<(), String> {
         next_frame: Instant::now(),
         logged: None,
         init_error: None,
+        hud_frames: 0,
+        hud_last: Instant::now(),
         engine,
     };
     event_loop.run_app(&mut state).map_err(|e| e.to_string())?;
