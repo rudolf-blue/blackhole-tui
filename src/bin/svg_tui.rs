@@ -127,6 +127,8 @@ fn run(args: Args) -> i32 {
     let (gx, gy) = charset.grid();
     let mut eng = engine;
     eng.resize_sub(field_w * gx, field_h * gy);
+    let (fw, fh) = blackhole::params::ResPreset::Default.field_dims(field_w, field_h);
+    eng.resize_field(fw, fh);
     eng.render_frame(&params, 0.0);
     let sub = eng.read_sub();
     let (_, _, sw, sh) = eng.dims();

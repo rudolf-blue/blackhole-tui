@@ -312,6 +312,8 @@ fn run_loop(
         let want_w = u32::from(size.width.saturating_sub(48)).max(10);
         let want_h = u32::from(size.height).max(6);
         engine.resize_sub(want_w * gx, want_h * gy);
+        let (fw, fh) = app.preset.field_dims(want_w, want_h);
+        engine.resize_field(fw, fh);
 
         engine.render_frame(&app.params, app.time);
         app.gpu_ms = engine.last_gpu_ms();

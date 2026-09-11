@@ -73,6 +73,22 @@ impl ResPreset {
         }
     }
 
+    pub fn field_dims(self, cell_w: u32, cell_h: u32) -> (u32, u32) {
+        let (pw, ph, _) = self.dims();
+        let long = pw.max(ph) as f32;
+        let aw = cell_w.max(1) as f32;
+        let ah = (2 * cell_h.max(1)) as f32;
+        let (fw, fh) = if aw >= ah {
+            (long, long * ah / aw)
+        } else {
+            (long * aw / ah, long)
+        };
+        (
+            (fw.round() as u32).max(16),
+            (fh.round() as u32).max(16),
+        )
+    }
+
     pub fn next(self) -> ResPreset {
         match self {
             ResPreset::Fast => ResPreset::Default,
@@ -490,6 +506,25 @@ mod tests {
     #[test]
     fn bcrit_matches_analytic_value() {
         assert!((BCRIT - 5.196152422706632).abs() < 1e-12);
+    }
+
+    #[test]
+    fn field_dims_track_terminal_aspect_within_the_preset_bound() {
+        for preset in [ResPreset::Fast, ResPreset::Default, ResPreset::High] {
+            let (pw, ph, _) = preset.dims();
+            let long = pw.max(ph);
+            for &(cw, ch) in &[(112u32, 48u32), (400, 40), (30, 120), (200, 60)] {
+                let (fw, fh) = preset.field_dims(cw, ch);
+                assert_eq!(fw.max(fh), long, "long edge must equal the preset bound");
+                let want = cw as f32 / (2.0 * ch as f32);
+                let got = fw as f32 / fh as f32;
+                assert!(
+                    (got - want).abs() / want < 0.02,
+                    "{}x{} on {:?}: field {fw}x{fh} aspect {got:.4} != display {want:.4}",
+                    cw, ch, preset
+                );
+            }
+        }
     }
 
     #[test]
