@@ -282,7 +282,7 @@ fn uniforms_from(params: &Params, time: f32, w: u32, h: u32) -> Uniforms {
         time,
         seed: params.seed as f32,
         esc_r,
-        max_steps: 600.0,
+        max_steps: params.max_steps as f32,
         star_dens: params.star_dens,
         nebula: if params.stars_on { params.nebula } else { 0.0 },
     }

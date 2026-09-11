@@ -16,9 +16,12 @@ struct Cli {
     /// simulation grid height
     #[argh(option)]
     height: Option<u32>,
-    /// run at most N steps then exit (TUI); also the headless step count
+    /// run at most N steps then exit (TUI/window); also the headless step count
     #[argh(option)]
     steps: Option<u32>,
+    /// geodesic integrator step budget per ray (quality/perf; default 600, max 8192)
+    #[argh(option)]
+    max_steps: Option<u32>,
     /// run N steps headless (no TUI), writing PNGs, then exit 0
     #[argh(option)]
     headless: Option<u32>,
@@ -240,6 +243,9 @@ fn real_main() -> i32 {
     }
     if let Some(v) = cli.exposure {
         params.exposure = v;
+    }
+    if let Some(v) = cli.max_steps {
+        params.max_steps = v.clamp(50, 8192);
     }
     if let Some(path) = &cli.load {
         if let Err(e) = load_state(&mut params, std::path::Path::new(path)) {

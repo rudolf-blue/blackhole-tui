@@ -86,6 +86,7 @@ pub struct Params {
     pub field_w: u32,
     pub field_h: u32,
     pub supersample: u32,
+    pub max_steps: u32,
     pub cam_dist: f32,
     pub azim_deg: f32,
     pub elev_deg: f32,
@@ -116,6 +117,7 @@ impl Default for Params {
             field_w: 320,
             field_h: 180,
             supersample: 1,
+            max_steps: 600,
             cam_dist: 50.0,
             azim_deg: 0.0,
             elev_deg: 12.0,
@@ -151,6 +153,7 @@ impl Params {
             field_w: self.field_w,
             field_h: self.field_h,
             supersample: self.supersample,
+            max_steps: self.max_steps,
             colormap: self.colormap,
             ..Params::default()
         };
@@ -299,9 +302,9 @@ impl Params {
     }
 }
 
-pub const EDITABLE: [&str; 10] = [
+pub const EDITABLE: [&str; 11] = [
     "fov", "cam_dist", "elevation", "azimuth", "r_in", "r_out", "noise", "exposure", "glow",
-    "orbit_rate",
+    "orbit_rate", "max_steps",
 ];
 
 impl Params {
@@ -317,6 +320,7 @@ impl Params {
             "exposure" => self.exposure,
             "glow" => self.glow,
             "orbit_rate" => self.orbit_rate,
+            "max_steps" => self.max_steps as f32,
             _ => 0.0,
         }
     }
@@ -331,6 +335,7 @@ impl Params {
             "exposure" => 0.1,
             "glow" => 0.05,
             "orbit_rate" => 0.05,
+            "max_steps" => 50.0,
             _ => 0.1,
         };
         match EDITABLE[i] {
@@ -350,6 +355,10 @@ impl Params {
             "exposure" => self.exposure = (self.exposure + dir * step).clamp(0.05, 8.0),
             "glow" => self.glow = (self.glow + dir * step).clamp(0.0, 5.0),
             "orbit_rate" => self.orbit_rate = (self.orbit_rate + dir * step).clamp(-5.0, 5.0),
+            "max_steps" => {
+                self.max_steps =
+                    ((self.max_steps as f32 + dir * step).clamp(50.0, 8192.0)).round() as u32;
+            }
             _ => {}
         }
     }
@@ -384,7 +393,8 @@ pub fn save_state(p: &Params, path: &std::path::Path) -> std::io::Result<()> {
          orbit_rate = {}\n\
          field_w = {}\n\
          field_h = {}\n\
-         supersample = {}\n",
+         supersample = {}\n\
+         max_steps = {}\n",
         p.cam_dist,
         p.azim_deg,
         p.elev_deg,
@@ -406,6 +416,7 @@ pub fn save_state(p: &Params, path: &std::path::Path) -> std::io::Result<()> {
         p.field_w,
         p.field_h,
         p.supersample,
+        p.max_steps,
     );
     std::fs::write(path, s)
 }
@@ -450,6 +461,7 @@ pub fn load_state(p: &mut Params, path: &std::path::Path) -> Result<(), String> 
             "field_w" => p.field_w = fv()? as u32,
             "field_h" => p.field_h = fv()? as u32,
             "supersample" => p.supersample = fv()? as u32,
+            "max_steps" => p.max_steps = (fv()? as u32).clamp(50, 8192),
             _ => {}
         }
     }
