@@ -284,8 +284,27 @@ pub fn assemble_cells(
     cmap: usize,
     exposure: f32,
 ) -> Vec<TermCell> {
+    let mut out = Vec::new();
+    assemble_cells_into(&mut out, sub, sw, sh, cw, chh, charset, colors, cmap, exposure);
+    out
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn assemble_cells_into(
+    out: &mut Vec<TermCell>,
+    sub: &[f32],
+    sw: u32,
+    sh: u32,
+    cw: u32,
+    chh: u32,
+    charset: Charset,
+    colors: ColorMode,
+    cmap: usize,
+    exposure: f32,
+) {
     let (gx, gy) = charset.grid();
-    let mut out = Vec::with_capacity((cw * chh) as usize);
+    out.clear();
+    out.reserve((cw * chh) as usize);
     for cy in 0..chh {
         for cx in 0..cw {
             let base_x = cx * gx;
@@ -396,7 +415,6 @@ pub fn assemble_cells(
             }
         }
     }
-    out
 }
 
 fn rgb_of(lin: [f32; 3], cmap: usize, exposure: f32) -> [f32; 3] {

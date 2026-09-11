@@ -322,7 +322,8 @@ fn real_main() -> i32 {
             fullscreen: cli.fullscreen,
             vsync,
         };
-        let app = tui::App::new(params, preset);
+        let mut app = tui::App::new(params, preset);
+        app.steps_cap = cli.steps;
         return match blackhole::window::run(engine, app, opts) {
             Ok(()) => 0,
             Err(e) => {

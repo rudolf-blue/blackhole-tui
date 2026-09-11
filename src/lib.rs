@@ -1,5 +1,6 @@
 pub mod color;
 pub mod engine;
+#[cfg(feature = "dev-tools")]
 pub mod gifio;
 pub mod headless;
 pub mod input;

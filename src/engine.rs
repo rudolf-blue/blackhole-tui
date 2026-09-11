@@ -110,7 +110,7 @@ impl Readback {
         }
     }
 
-    fn blocking_read(&self, device: &wgpu::Device) -> Vec<u8> {
+    fn with_mapped<R>(&self, device: &wgpu::Device, f: impl FnOnce(&[u8]) -> R) -> Option<R> {
         let buf = self.stage.as_ref().unwrap_or(&self.buffer);
         let slice = buf.slice(..self.size);
         let (tx, rx) = std::sync::mpsc::channel();
@@ -118,34 +118,31 @@ impl Readback {
             let _ = tx.send(r);
         });
         wait_device(device);
-        rx.recv()
-            .expect("map callback dropped")
-            .expect("buffer map failed");
-        let view = slice
-            .get_mapped_range()
-            .unwrap_or_else(|e| panic!("get_mapped_range failed: {e:?}"));
-        let bytes = view.to_vec();
-        drop(view);
-        buf.unmap();
-        bytes
-    }
-
-    fn try_map_read(&self, device: &wgpu::Device) -> Option<Vec<u8>> {
-        let buf = self.stage.as_ref().unwrap_or(&self.buffer);
-        let slice = buf.slice(..self.size);
-        let (tx, rx) = std::sync::mpsc::channel();
-        slice.map_async(wgpu::MapMode::Read, move |r| {
-            let _ = tx.send(r.is_ok());
-        });
-        wait_device(device);
-        if !rx.recv().unwrap_or(false) {
+        if !matches!(rx.recv(), Ok(Ok(()))) {
             return None;
         }
         let view = slice.get_mapped_range().ok()?;
-        let bytes = view.to_vec();
+        let out = f(&view);
         drop(view);
         buf.unmap();
-        Some(bytes)
+        Some(out)
+    }
+
+    fn blocking_read(&self, device: &wgpu::Device) -> Vec<u8> {
+        self.with_mapped(device, <[u8]>::to_vec)
+            .expect("buffer map failed")
+    }
+
+    fn read_into_f32(&self, device: &wgpu::Device, dst: &mut Vec<f32>) {
+        self.with_mapped(device, |bytes| {
+            dst.clear();
+            dst.extend_from_slice(bytemuck::cast_slice::<u8, f32>(bytes));
+        })
+        .expect("buffer map failed");
+    }
+
+    fn try_map_read(&self, device: &wgpu::Device) -> Option<Vec<u8>> {
+        self.with_mapped(device, <[u8]>::to_vec)
     }
 }
 
@@ -861,7 +858,6 @@ impl Engine {
         }
         let idx = self.queue.submit([enc.finish()]);
         let _ = idx;
-        wait_device(&self.device);
         if self.timestamps_enabled {
             self.gpu_pending = true;
             if let Some(ts) = &self.ts_read {
@@ -877,9 +873,14 @@ impl Engine {
         }
     }
 
-    pub fn read_sub(&mut self) -> Vec<f32> {
-        let bytes = self.sub_read.blocking_read(&self.device);
-        bytemuck::cast_slice(&bytes).to_vec()
+    pub fn read_sub_into(&self, dst: &mut Vec<f32>) {
+        self.sub_read.read_into_f32(&self.device, dst);
+    }
+
+    pub fn read_sub(&self) -> Vec<f32> {
+        let mut v = Vec::new();
+        self.read_sub_into(&mut v);
+        v
     }
 
     pub fn render_still(&mut self, params: &Params, time: f32) -> Vec<f32> {

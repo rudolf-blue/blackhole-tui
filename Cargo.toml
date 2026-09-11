@@ -3,10 +3,15 @@ name = "blackhole-tui"
 version = "1.0.0"
 edition = "2021"
 description = "black hole ray tracer for the terminal"
+default-run = "blackhole-tui"
+autobins = false
 
 [lib]
 name = "blackhole"
 path = "src/lib.rs"
+
+[features]
+dev-tools = ["dep:gif"]
 
 [[bin]]
 name = "blackhole-tui"
@@ -15,6 +20,11 @@ path = "src/main.rs"
 [[bin]]
 name = "svg_tui"
 path = "src/bin/svg_tui.rs"
+
+[[bin]]
+name = "gif_enc"
+path = "src/bin/gif_enc.rs"
+required-features = ["dev-tools"]
 
 [dependencies]
 wgpu = "30.0.0"
@@ -26,7 +36,7 @@ crossterm = "0.28"
 rand = "0.8"
 winit = "0.30"
 argh = "0.1"
-gif = "0.13"
+gif = { version = "0.13", optional = true }
 
 [profile.release]
 opt-level = 3

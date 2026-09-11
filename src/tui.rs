@@ -1,4 +1,4 @@
-use crate::color::{assemble_cells, TermCell};
+use crate::color::{assemble_cells_into, TermCell};
 use crate::engine::Engine;
 use crate::params::{load_state, save_state, Charset, ColorMode, Params, EDITABLE, ResPreset};
 use crate::scenes::SCENES;
@@ -298,6 +298,7 @@ fn run_loop(
     let mut window = last_draw;
     let mut frames_window = 0u64;
     let mut mouse = MouseState::default();
+    let mut sub: Vec<f32> = Vec::new();
     loop {
         let size = terminal.size().map_err(|e| e.to_string())?;
         let (gx, gy) = app.params.charset.grid();
@@ -307,11 +308,12 @@ fn run_loop(
 
         engine.render_frame(&app.params, app.time);
         app.gpu_ms = engine.last_gpu_ms();
-        let sub = engine.read_sub();
+        engine.read_sub_into(&mut sub);
         let (_, _, sw, sh) = engine.dims();
         let cw = want_w;
         let ch = want_h;
-        app.cells = assemble_cells(
+        assemble_cells_into(
+            &mut app.cells,
             &sub,
             sw,
             sh,

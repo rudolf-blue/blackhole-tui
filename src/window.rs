@@ -2,10 +2,11 @@ use crate::input::{apply, Action};
 use crate::tui::App;
 use crate::engine::Engine;
 use std::path::Path;
+use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
 use winit::event::{ElementState, WindowEvent};
-use winit::event_loop::{ActiveEventLoop, EventLoop};
+use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{KeyCode, PhysicalKey};
 use winit::raw_window_handle::{HasDisplayHandle, HasWindowHandle};
 use winit::window::{Fullscreen, Window};
@@ -52,6 +53,7 @@ pub fn render_offscreen(
     params: &crate::params::Params,
     w: u32,
     h: u32,
+    time: f32,
     out: Option<&Path>,
 ) -> Result<OffscreenStats, String> {
     if w > crate::engine::MAX_WINDOW_DIMENSION || h > crate::engine::MAX_WINDOW_DIMENSION {
@@ -84,7 +86,7 @@ pub fn render_offscreen(
     let mut enc = engine
         .device
         .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("offscreen") });
-    engine.encode_trace(&mut enc, params, 0.0);
+    engine.encode_trace(&mut enc, params, time);
     engine.encode_present(&mut enc, &view, false, wgpu::TextureFormat::Rgba8Unorm);
     enc.copy_texture_to_buffer(
         tex.as_image_copy(),
@@ -170,19 +172,24 @@ pub fn render_offscreen(
 }
 
 struct WindowState {
-    engine: Engine,
+    surface: Option<wgpu::Surface<'static>>,
+    window: Option<Box<Window>>,
+    config: Option<wgpu::SurfaceConfiguration>,
     app: App,
     opts: WindowOpts,
-    window: Option<Box<Window>>,
-    surface: Option<wgpu::Surface<'static>>,
-    config: Option<wgpu::SurfaceConfiguration>,
     target_encodes_srgb: bool,
     present_mode_name: &'static str,
     internal: (u32, u32),
     dragging: bool,
     last_pos: Option<(f64, f64)>,
-    reported: bool,
     shift_down: bool,
+    occluded: bool,
+    vsync_paced: bool,
+    frame_interval: Duration,
+    next_frame: Instant,
+    logged: Option<(u32, u32, &'static str)>,
+    init_error: Option<String>,
+    engine: Engine,
 }
 
 impl WindowState {
@@ -203,8 +210,11 @@ impl WindowState {
         let Some(window) = &self.window else { return };
         let size = window.inner_size();
         if size.width == 0 || size.height == 0 {
+            self.occluded = true;
+            self.config = None;
             return;
         }
+        self.occluded = false;
         let internal = self.choose_internal((size.width, size.height));
         if internal != self.internal {
             self.internal = internal;
@@ -234,6 +244,17 @@ impl WindowState {
             wgpu::PresentMode::Mailbox => "Mailbox",
             _ => "Immediate (uncapped)",
         };
+        self.vsync_paced = matches!(
+            present_mode,
+            wgpu::PresentMode::Fifo | wgpu::PresentMode::FifoRelaxed
+        );
+        if !self.vsync_paced {
+            let hz = window
+                .current_monitor()
+                .and_then(|m| m.refresh_rate_millihertz())
+                .map_or(240.0, |mhz| (mhz as f64 / 1000.0).max(60.0) * 2.0);
+            self.frame_interval = Duration::from_secs_f64(1.0 / hz);
+        }
         self.config = Some(wgpu::SurfaceConfiguration {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
             format,
@@ -246,8 +267,9 @@ impl WindowState {
             desired_maximum_frame_latency: 2,
         });
         surface.configure(&self.engine.device, self.config.as_ref().unwrap());
-        if !self.reported {
-            self.reported = true;
+        let stamp = (size.width, size.height, self.present_mode_name);
+        if self.logged != Some(stamp) {
+            self.logged = Some(stamp);
             println!(
                 "window: surface {}x{} (physical), internal render {}x{}, format {}, present {}",
                 size.width,
@@ -261,6 +283,9 @@ impl WindowState {
     }
 
     fn draw(&mut self) {
+        if self.occluded {
+            return;
+        }
         if self.config.is_none() {
             self.configure_surface();
         }
@@ -312,7 +337,7 @@ impl WindowState {
                 .map(|d| d.as_secs())
                 .unwrap_or(0)
         );
-        match render_offscreen(&mut self.engine, &self.app.params, w, h, Some(Path::new(&name))) {
+        match render_offscreen(&mut self.engine, &self.app.params, w, h, self.app.time, Some(Path::new(&name))) {
             Ok(st) => {
                 self.app.msg = format!("saved {name}");
                 println!("screenshot {} (mean {:.2}, std {:.2}, {:.0} ms)", name, st.mean, st.std, st.ms);
@@ -322,35 +347,63 @@ impl WindowState {
             }
         }
         if let Some(w2) = &self.window {
-            w2.set_title(format!("blackhole-tui - {}", self.app.msg).leak());
+            w2.set_title(&format!("blackhole-tui - {}", self.app.msg));
         }
     }
 }
 
-impl ApplicationHandler for WindowState {
-    fn resumed(&mut self, el: &ActiveEventLoop) {
-        let attrs = Window::default_attributes()
-            .with_title("blackhole-tui")
-            .with_inner_size(LogicalSize::new(1280.0f64, 720.0f64))
-            .with_window_level(winit::window::WindowLevel::Normal);
-        let window = el.create_window(attrs).expect("create_window failed");
-        if self.opts.fullscreen {
-            let mon = window.current_monitor();
-            window.set_fullscreen(Some(Fullscreen::Borderless(mon)));
-        }
-        let surface = unsafe {
+impl WindowState {
+    fn fail(&mut self, el: &ActiveEventLoop, msg: String) {
+        eprintln!("window: {msg}");
+        self.init_error = Some(msg);
+        el.exit();
+    }
+
+    fn create_surface(
+        &self,
+        el: &ActiveEventLoop,
+        window: &Window,
+    ) -> Result<wgpu::Surface<'static>, String> {
+        unsafe {
             let raw_display_handle = el
                 .display_handle()
-                .expect("event loop display handle")
+                .map_err(|e| format!("event loop display handle: {e}"))?
                 .as_raw();
-            let raw_window_handle = window.window_handle().expect("raw window handle").as_raw();
+            let raw_window_handle = window
+                .window_handle()
+                .map_err(|e| format!("raw window handle: {e}"))?
+                .as_raw();
             self.engine
                 .instance
                 .create_surface_unsafe(wgpu::SurfaceTargetUnsafe::RawHandle {
                     raw_display_handle: Some(raw_display_handle),
                     raw_window_handle,
                 })
-                .expect("surface creation failed")
+                .map_err(|e| format!("surface creation failed: {e}"))
+        }
+    }
+}
+
+impl ApplicationHandler for WindowState {
+    fn resumed(&mut self, el: &ActiveEventLoop) {
+        if self.window.is_some() {
+            return;
+        }
+        let attrs = Window::default_attributes()
+            .with_title("blackhole-tui")
+            .with_inner_size(LogicalSize::new(1280.0f64, 720.0f64))
+            .with_window_level(winit::window::WindowLevel::Normal);
+        let window = match el.create_window(attrs) {
+            Ok(w) => w,
+            Err(e) => return self.fail(el, format!("create_window failed: {e}")),
+        };
+        if self.opts.fullscreen {
+            let mon = window.current_monitor();
+            window.set_fullscreen(Some(Fullscreen::Borderless(mon)));
+        }
+        let surface = match self.create_surface(el, &window) {
+            Ok(s) => s,
+            Err(e) => return self.fail(el, e),
         };
         self.surface = Some(surface);
         self.internal = self.opts.resolution.unwrap_or((960, 540));
@@ -364,6 +417,20 @@ impl ApplicationHandler for WindowState {
             WindowEvent::CloseRequested => el.exit(),
             WindowEvent::RedrawRequested => self.draw(),
             WindowEvent::Resized(_) => self.configure_surface(),
+            WindowEvent::Occluded(occ) => {
+                self.occluded = occ;
+                if !occ {
+                    if let Some(w) = &self.window {
+                        w.request_redraw();
+                    }
+                }
+            }
+            WindowEvent::ScaleFactorChanged { .. } => {
+                self.config = None;
+                if let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::KeyboardInput { event, .. } => {
                 if event.state == ElementState::Pressed {
                     let code = event.physical_key;
@@ -467,9 +534,25 @@ impl ApplicationHandler for WindowState {
         }
     }
 
-    fn about_to_wait(&mut self, _el: &ActiveEventLoop) {
-        if let Some(window) = &self.window {
-            window.request_redraw();
+    fn about_to_wait(&mut self, el: &ActiveEventLoop) {
+        if self.app.steps_cap.is_some_and(|c| self.app.steps >= u64::from(c)) {
+            el.exit();
+            return;
+        }
+        if self.occluded || self.window.is_none() {
+            el.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+        if self.vsync_paced {
+            self.window.as_ref().unwrap().request_redraw();
+            el.set_control_flow(ControlFlow::Poll);
+        } else {
+            let now = Instant::now();
+            if now >= self.next_frame {
+                self.window.as_ref().unwrap().request_redraw();
+                self.next_frame = now + self.frame_interval;
+            }
+            el.set_control_flow(ControlFlow::WaitUntil(self.next_frame));
         }
     }
 }
@@ -477,19 +560,28 @@ impl ApplicationHandler for WindowState {
 pub fn run(engine: Engine, app: App, opts: WindowOpts) -> Result<(), String> {
     let event_loop = EventLoop::new().map_err(|e| e.to_string())?;
     let mut state = WindowState {
-        engine,
+        surface: None,
+        window: None,
+        config: None,
         app,
         opts,
-        window: None,
-        surface: None,
-        config: None,
         target_encodes_srgb: true,
         present_mode_name: "?",
         internal: (960, 540),
         dragging: false,
         last_pos: None,
-        reported: false,
         shift_down: false,
+        occluded: false,
+        vsync_paced: true,
+        frame_interval: Duration::from_millis(4),
+        next_frame: Instant::now(),
+        logged: None,
+        init_error: None,
+        engine,
     };
-    event_loop.run_app(&mut state).map_err(|e| e.to_string())
+    event_loop.run_app(&mut state).map_err(|e| e.to_string())?;
+    match state.init_error.take() {
+        Some(e) => Err(e),
+        None => Ok(()),
+    }
 }
