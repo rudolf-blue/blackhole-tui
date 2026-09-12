@@ -227,7 +227,7 @@ impl WindowState {
         let format = caps
             .formats
             .iter()
-            .find(|f| f.is_srgb())
+            .find(|f| !f.is_srgb())
             .copied()
             .unwrap_or(caps.formats[0]);
         self.target_encodes_srgb = format.is_srgb();
@@ -323,7 +323,7 @@ impl WindowState {
         self.app.advance();
         self.app.steps += 1;
         self.update_hud();
-        drop(frame);
+        self.engine.queue.present(frame);
     }
 
     fn update_hud(&mut self) {
