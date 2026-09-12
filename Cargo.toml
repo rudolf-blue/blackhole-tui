@@ -31,7 +31,7 @@ wgpu = "30.0.0"
 pollster = "1.0.1"
 bytemuck = { version = "1.25.2", features = ["derive"] }
 png = "0.18.1"
-ratatui = "0.29"
+ratatui = { version = "0.30", default-features = false, features = ["all-widgets", "layout-cache", "macros", "underline-color", "crossterm_0_28"] }
 crossterm = "0.28"
 rand = "0.8"
 winit = "0.30"

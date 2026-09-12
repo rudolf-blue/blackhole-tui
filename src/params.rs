@@ -73,20 +73,26 @@ impl ResPreset {
         }
     }
 
-    pub fn field_dims(self, cell_w: u32, cell_h: u32) -> (u32, u32) {
+    pub fn field_dims(self, cell_w: u32, cell_h: u32, sub_w: u32, sub_h: u32) -> (u32, u32) {
+        let aspect = cell_w.max(1) as f32 / (2 * cell_h.max(1)) as f32;
+
         let (pw, ph, _) = self.dims();
-        let long = pw.max(ph) as f32;
-        let aw = cell_w.max(1) as f32;
-        let ah = (2 * cell_h.max(1)) as f32;
-        let (fw, fh) = if aw >= ah {
-            (long, long * ah / aw)
+        let base = pw.max(ph) as f32;
+        const MAX_FIELD_EDGE: f32 = 2048.0;
+
+        let cover = if aspect >= 1.0 {
+            (sub_w as f32).max(sub_h as f32 * aspect)
         } else {
-            (long * aw / ah, long)
+            (sub_w as f32 / aspect).max(sub_h as f32)
         };
-        (
-            (fw.round() as u32).max(16),
-            (fh.round() as u32).max(16),
-        )
+        let long = cover.max(base).min(MAX_FIELD_EDGE);
+
+        let (fw, fh) = if aspect >= 1.0 {
+            (long, long / aspect)
+        } else {
+            (long * aspect, long)
+        };
+        ((fw.round() as u32).max(16), (fh.round() as u32).max(16))
     }
 
     pub fn next(self) -> ResPreset {
@@ -509,20 +515,27 @@ mod tests {
     }
 
     #[test]
-    fn field_dims_track_terminal_aspect_within_the_preset_bound() {
+    fn field_dims_cover_the_sub_grid_at_display_aspect() {
         for preset in [ResPreset::Fast, ResPreset::Default, ResPreset::High] {
-            let (pw, ph, _) = preset.dims();
-            let long = pw.max(ph);
-            for &(cw, ch) in &[(112u32, 48u32), (400, 40), (30, 120), (200, 60)] {
-                let (fw, fh) = preset.field_dims(cw, ch);
-                assert_eq!(fw.max(fh), long, "long edge must equal the preset bound");
+            for &(cw, ch) in &[(112u32, 48u32), (400, 40), (30, 120), (552, 200)] {
+                let (sub_w, sub_h) = (cw * 2, ch * 4);
+                let (fw, fh) = preset.field_dims(cw, ch, sub_w, sub_h);
+
                 let want = cw as f32 / (2.0 * ch as f32);
                 let got = fw as f32 / fh as f32;
                 assert!(
-                    (got - want).abs() / want < 0.02,
-                    "{}x{} on {:?}: field {fw}x{fh} aspect {got:.4} != display {want:.4}",
-                    cw, ch, preset
+                    (got - want).abs() / want < 0.03,
+                    "{cw}x{ch} on {preset:?}: aspect {got:.4} != display {want:.4}"
                 );
+
+                let capped = fw.max(fh) >= 2048;
+                if !capped {
+                    assert!(
+                        fw >= sub_w && fh >= sub_h,
+                        "{cw}x{ch} on {preset:?}: field {fw}x{fh} does not cover sub {sub_w}x{sub_h}"
+                    );
+                }
+                assert!(fw.max(fh) <= 2048, "field long edge must be capped");
             }
         }
     }

@@ -830,19 +830,30 @@ impl Engine {
         );
         let mut enc =
             self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("frame") });
-        let tw = self.ts_query.as_ref().map(|q| wgpu::ComputePassTimestampWrites {
+        let tw_trace = self.ts_query.as_ref().map(|q| wgpu::ComputePassTimestampWrites {
             query_set: q,
             beginning_of_pass_write_index: Some(0),
+            end_of_pass_write_index: None,
+        });
+        let tw_ds = self.ts_query.as_ref().map(|q| wgpu::ComputePassTimestampWrites {
+            query_set: q,
+            beginning_of_pass_write_index: None,
             end_of_pass_write_index: Some(1),
         });
         {
             let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
-                label: Some("trace+downsample"),
-                timestamp_writes: tw,
+                label: Some("trace"),
+                timestamp_writes: tw_trace,
             });
             pass.set_pipeline(self.trace_pipeline(params));
             pass.set_bind_group(0, &self.trace_bg, &[]);
             pass.dispatch_workgroups(self.field_w.div_ceil(8), self.field_h.div_ceil(8), 1);
+        }
+        {
+            let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor {
+                label: Some("downsample"),
+                timestamp_writes: tw_ds,
+            });
             pass.set_pipeline(&self.pipelines.downsample);
             pass.set_bind_group(0, &self.ds_bg, &[]);
             pass.dispatch_workgroups(self.sub_w.div_ceil(8), self.sub_h.div_ceil(8), 1);
