@@ -18,6 +18,7 @@ pub enum Action {
     ToggleDisk,
     ToggleLensing,
     ToggleBeaming,
+    ToggleStars,
     CycleColormap,
     CycleCharset,
     CycleSupersample,
@@ -83,6 +84,10 @@ pub fn apply(app: &mut App, engine: &mut Engine, a: Action) -> bool {
         Action::ToggleBeaming => {
             p.beaming_on = !p.beaming_on;
             app.msg = format!("beaming {}", onoff(p.beaming_on));
+        }
+        Action::ToggleStars => {
+            p.stars_on = !p.stars_on;
+            app.msg = format!("stars {}", onoff(p.stars_on));
         }
         Action::CycleColormap => {
             p.colormap = (p.colormap + 1) % crate::color::COLORMAPS.len();

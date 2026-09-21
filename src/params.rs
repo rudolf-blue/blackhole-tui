@@ -75,7 +75,6 @@ impl ResPreset {
 
     pub fn field_dims(self, cell_w: u32, cell_h: u32, sub_w: u32, sub_h: u32) -> (u32, u32) {
         let aspect = cell_w.max(1) as f32 / (2 * cell_h.max(1)) as f32;
-
         let (pw, ph, _) = self.dims();
         let base = pw.max(ph) as f32;
         const MAX_FIELD_EDGE: f32 = 2048.0;
@@ -296,10 +295,6 @@ impl Params {
         let up = norm3(cross3(right, fwd));
         (pos, right, up, fwd)
     }
-
-    pub fn disk_active(&self) -> bool {
-        self.disk_on
-    }
 }
 
 fn neg3(a: [f32; 3]) -> [f32; 3] {
@@ -326,9 +321,9 @@ impl Params {
     }
 }
 
-pub const EDITABLE: [&str; 11] = [
+pub const EDITABLE: [&str; 13] = [
     "fov", "cam_dist", "elevation", "azimuth", "r_in", "r_out", "noise", "exposure", "glow",
-    "orbit_rate", "max_steps",
+    "star_dens", "nebula", "orbit_rate", "max_steps",
 ];
 
 impl Params {
@@ -343,6 +338,8 @@ impl Params {
             "noise" => self.noise_amp,
             "exposure" => self.exposure,
             "glow" => self.glow,
+            "star_dens" => self.star_dens,
+            "nebula" => self.nebula,
             "orbit_rate" => self.orbit_rate,
             "max_steps" => self.max_steps as f32,
             _ => 0.0,
@@ -358,6 +355,8 @@ impl Params {
             "noise" => 0.02,
             "exposure" => 0.1,
             "glow" => 0.05,
+            "star_dens" => 0.05,
+            "nebula" => 0.5,
             "orbit_rate" => 0.05,
             "max_steps" => 50.0,
             _ => 0.1,
@@ -378,6 +377,8 @@ impl Params {
             "noise" => self.noise_amp = (self.noise_amp + dir * step).clamp(0.0, 1.0),
             "exposure" => self.exposure = (self.exposure + dir * step).clamp(0.05, 8.0),
             "glow" => self.glow = (self.glow + dir * step).clamp(0.0, 5.0),
+            "star_dens" => self.star_dens = (self.star_dens + dir * step).clamp(0.0, 1.0),
+            "nebula" => self.nebula = (self.nebula + dir * step).clamp(0.0, 20.0),
             "orbit_rate" => self.orbit_rate = (self.orbit_rate + dir * step).clamp(-5.0, 5.0),
             "max_steps" => {
                 self.max_steps =
@@ -494,7 +495,7 @@ pub fn load_state(p: &mut Params, path: &std::path::Path) -> Result<(), String> 
 
 #[cfg(test)]
 mod tests {
-    use super::ResPreset;
+    use super::*;
 
     #[test]
     fn resolution_preset_cycles_through_all_three() {
@@ -504,10 +505,8 @@ mod tests {
             p = p.next();
             seen.push(p.name());
         }
-        assert_eq!(seen, vec!["default", "high", "fast"], "v must visit every preset and wrap");
+        assert_eq!(seen, vec!["default", "high", "fast"]);
     }
-
-    use super::*;
 
     #[test]
     fn bcrit_matches_analytic_value() {

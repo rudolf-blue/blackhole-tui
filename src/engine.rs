@@ -68,14 +68,6 @@ pub struct GpuInfo {
     pub max_storage_mb: f32,
 }
 
-fn sabotage() -> (f32, f32, f32, f32, f32) {
-    match std::env::var("BH_SABOTAGE").as_deref() {
-        Ok("1") => (2.0, 0.35, 0.25, 200.0, 0.05),
-        Ok("3") => (3.0, 0.90, 0.90, 0.0, 0.80),
-        _ => (3.0, 0.35, 0.25, 200.0, 0.05),
-    }
-}
-
 const TRACE_WGSL: &str = include_str!("wgsl/trace.wgsl");
 const DS_WGSL: &str = include_str!("wgsl/downsample.wgsl");
 const PROBE_WGSL: &str = include_str!("wgsl/probe.wgsl");
@@ -250,7 +242,7 @@ fn make_module(device: &wgpu::Device, label: &str, src: &str) -> wgpu::ShaderMod
 fn uniforms_from(params: &Params, time: f32, w: u32, h: u32) -> Uniforms {
     let (pos, right, up, fwd) = params.camera();
     let mut flags = 0u32;
-    if params.disk_active() {
+    if params.disk_on {
         flags |= 1;
     }
     if params.lensing_on {
@@ -403,38 +395,21 @@ impl Engine {
         ))
         .map_err(|e| format!("request_device failed on \"{}\": {e}", ainfo.name))?;
 
+        // software rasterisers get the fast preset
         let preset = match ainfo.device_type {
             wgpu::DeviceType::Cpu => ResPreset::Fast,
             _ => ResPreset::Default,
         };
         let max_storage_mb = limits.max_storage_buffer_binding_size as f32 / (1024.0 * 1024.0);
 
-        let (curve, step_h, step_max, step_c, _ham_h) = sabotage();
-        let curve_s = format!("{curve}");
-        let trace_src = TRACE_WGSL
-            .replace("{CURVE}", &curve_s)
-            .replace("{STEP_H}", &format!("{step_h}"))
-            .replace("{STEP_C}", &format!("{step_c}"))
-            .replace("{STEP_MAX}", &format!("{step_max}"))
-            .replace("{MAXCAP}", "8192");
-        let probe_src = PROBE_WGSL
-            .replace("{CURVE}", &curve_s)
-            .replace("{STEP_H}", &format!("{step_h}"))
-            .replace("{STEP_C}", &format!("{step_c}"))
-            .replace("{STEP_MAX}", &format!("{step_max}"));
-        let trace_flat_src = TRACE_WGSL
-            .replace("{CURVE}", "0.0")
-            .replace("{STEP_H}", &format!("{step_h}"))
-            .replace("{STEP_C}", &format!("{step_c}"))
-            .replace("{STEP_MAX}", &format!("{step_max}"))
-            .replace("{MAXCAP}", "8192");
-        let ham_src = HAM_WGSL.replace("{CURVE}", &curve_s);
+        let trace_src = TRACE_WGSL.replace("{CURVE}", "3.0");
+        let trace_flat_src = TRACE_WGSL.replace("{CURVE}", "0.0");
 
         let mod_trace = make_module(&device, "trace", &trace_src);
         let mod_trace_flat = make_module(&device, "trace-flat", &trace_flat_src);
         let mod_ds = make_module(&device, "downsample", DS_WGSL);
-        let mod_probe = make_module(&device, "probe", &probe_src);
-        let mod_ham = make_module(&device, "hamilton", &ham_src);
+        let mod_probe = make_module(&device, "probe", PROBE_WGSL);
+        let mod_ham = make_module(&device, "hamilton", HAM_WGSL);
 
         let trace_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("trace-bgl"),
@@ -993,6 +968,7 @@ fn field_usage_flags(uma: bool) -> wgpu::BufferUsages {
     }
 }
 
+// WGSL ramp stops generated from the Rust colour-map tables
 fn colormap_wgsl(idx: usize) -> String {
     let stops = crate::color::colormap_stops(idx);
     let mut items = String::new();
@@ -1024,7 +1000,7 @@ struct VOut {
 
 @vertex
 fn vs(@builtin(vertex_index) vi: u32) -> VOut {
-    // Fullscreen triangle covering the target; uv extends past [0,1] offscreen.
+    // Fullscreen triangle.
     var o: VOut;
     let uv = vec2<f32>(f32((vi << 1u) & 2u), f32(vi & 2u));
     o.pos = vec4<f32>(uv * vec2<f32>(2.0, -2.0) + vec2<f32>(-1.0, 1.0), 0.0, 1.0);
@@ -1055,6 +1031,7 @@ impl Engine {
         let src = PRESENT_WGSL
             .replace("{COLORMAP_N}", &format!("{}", crate::color::colormap_stops(cmap_idx).len()))
             .replace("{COLORMAP_DATA}", &colormap_wgsl(cmap_idx));
+        // the palette is baked into the pipeline
         let needs_pipeline = self.present_pipeline.is_none() || self.present_cmap != Some(cmap_idx);
         if needs_pipeline {
             let module = make_module(&self.device, "present", &src);

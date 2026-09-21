@@ -70,7 +70,6 @@ fn diagnose(field: &[f32], w: u32, h: u32) -> Diag {
         }
     }
     let mean = sum / n as f64;
-
     let (l, r) = (
         if ln_ > 0.0 { ls / ln_ } else { 0.0 },
         if rn_ > 0.0 { rs / rn_ } else { 0.0 },
@@ -80,7 +79,7 @@ fn diagnose(field: &[f32], w: u32, h: u32) -> Diag {
         mean,
         ratio,
         disk_frac: dn / n as f64,
-        }
+    }
 }
 
 fn braille_plot(values: &[f64], width: usize, height: usize, label: &str) {

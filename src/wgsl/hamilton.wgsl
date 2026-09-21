@@ -11,8 +11,6 @@ struct HPar {
 @group(0) @binding(0) var<uniform> hp : HPar;
 @group(0) @binding(1) var<storage, read_write> lanes : array<vec4<f32>>;
 
-const CURVE : f32 = {CURVE};
-
 fn deriv(s: array<f32, 5>) -> array<f32, 5> {
     let r    = s[0];
     let kr   = s[2];
@@ -21,7 +19,7 @@ fn deriv(s: array<f32, 5>) -> array<f32, 5> {
     var d: array<f32, 5>;
     d[0] = kr;
     d[1] = kphi / (r * r);
-    d[2] = kphi * kphi * (r - CURVE);
+    d[2] = kphi * kphi * (r - 3.0);
     d[3] = -2.0 * kt * kr / (r * r * (1.0 - 2.0 / r));
     d[4] = -2.0 * kr * kphi / r;
     return d;

@@ -10,7 +10,7 @@ pub mod scenes;
 pub mod selftest;
 pub mod sweep;
 pub mod testcard;
-pub mod window;
 pub mod tui;
+pub mod window;
 
 pub use params::{Params, BCRIT};

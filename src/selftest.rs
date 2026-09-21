@@ -144,6 +144,7 @@ fn check_photon_ring(field_w: u32, field_h: u32) -> Result<Verdict, String> {
             prof[i] /= cnt[i];
         }
     }
+    // pixel radius <-> impact parameter
     let half_fov = (p.fov_deg * 0.5).to_radians() as f64;
     let rcam = f64::from(p.cam_dist);
     let px_to_b = |r_px: f64| {
@@ -217,9 +218,6 @@ fn check_doppler() -> Result<(Verdict, f64, f64), String> {
         exposure: 1.0,
         ..Params::default()
     };
-    if std::env::var("BH_SABOTAGE").as_deref() == Ok("2") {
-        p.beaming_on = false;
-    }
     let mut e = Engine::new(w, h, 8, 8)?;
     let field = e.render_still(&p, 0.0);
     let ratio_on = side_ratio(&field, w, h);

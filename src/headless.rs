@@ -2,7 +2,7 @@ use crate::color::shade_u8;
 use crate::engine::Engine;
 use crate::params::Params;
 use crate::pngio::write_png;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 pub struct HeadlessOpts {
     pub steps: u32,
@@ -48,14 +48,4 @@ pub fn run(engine: &mut Engine, params: &mut Params, opts: &HeadlessOpts) -> Res
         }
     }
     Ok(())
-}
-
-pub fn one_still(
-    engine: &mut Engine,
-    params: &Params,
-    out_path: &Path,
-) -> Result<(), String> {
-    let field = engine.render_still(params, 0.0);
-    let (w, h, _, _) = engine.dims();
-    write_png(out_path, w, h, &frame_rgb(&field, w, h, params))
 }

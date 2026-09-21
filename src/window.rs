@@ -1,7 +1,7 @@
 use crate::input::{apply, Action};
 use crate::tui::App;
 use crate::engine::Engine;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
@@ -14,9 +14,9 @@ use winit::window::{Fullscreen, Window};
 #[derive(Clone, Debug)]
 pub struct WindowOpts {
     pub resolution: Option<(u32, u32)>,
-    pub scale: f32,
     pub fullscreen: bool,
     pub vsync: bool,
+    pub out_dir: PathBuf,
 }
 
 pub fn parse_resolution(s: &str) -> Option<(u32, u32)> {
@@ -40,22 +40,14 @@ pub fn parse_resolution(s: &str) -> Option<(u32, u32)> {
     Some(r)
 }
 
-pub struct OffscreenStats {
-    pub ms: f64,
-    pub mean: f64,
-    pub std: f64,
-    pub distinct_colors: usize,
-    pub h_change_frac: f64,
-}
-
-pub fn render_offscreen(
+pub fn render_png(
     engine: &mut Engine,
     params: &crate::params::Params,
     w: u32,
     h: u32,
     time: f32,
-    out: Option<&Path>,
-) -> Result<OffscreenStats, String> {
+    out: &Path,
+) -> Result<(), String> {
     if w > crate::engine::MAX_WINDOW_DIMENSION || h > crate::engine::MAX_WINDOW_DIMENSION {
         return Err(format!("{w}x{h} exceeds the {}x{} cap",
             crate::engine::MAX_WINDOW_DIMENSION, crate::engine::MAX_WINDOW_DIMENSION));
@@ -63,7 +55,6 @@ pub fn render_offscreen(
     engine.resize_field(w, h);
     engine.ensure_present(params.exposure, params.colormap % crate::color::COLORMAPS.len());
 
-    let t0 = std::time::Instant::now();
     let tex = engine.device.create_texture(&wgpu::TextureDescriptor {
         label: Some("offscreen"),
         size: wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
@@ -118,57 +109,22 @@ pub fn render_offscreen(
     rx.recv().map_err(|_| "map dropped")?.map_err(|e| e.to_string())?;
     let view_data = slice.get_mapped_range().map_err(|e| e.to_string())?;
 
+    // strip row padding into a tight RGB8 buffer
     let mut rgb = Vec::with_capacity((w * h * 3) as usize);
-    let mut sum = 0.0f64;
-    let mut sum2 = 0.0f64;
-    let mut distinct = std::collections::HashSet::new();
-    let mut changes = 0u64;
-    let mut prev_row_first = 0u32;
-    let n = (w * h) as f64;
     for y in 0..h {
         let row_start = (y * bytes_per_row) as usize;
         for x in 0..w {
             let o = row_start + (x * 4) as usize;
-            let (r, g, b) = (view_data[o], view_data[o + 1], view_data[o + 2]);
-            rgb.push(r);
-            rgb.push(g);
-            rgb.push(b);
-            let lum = (u32::from(r) + u32::from(g) + u32::from(b)) as f64 / 3.0;
-            sum += lum;
-            sum2 += lum * lum;
-            distinct.insert((u32::from(r)) << 16 | (u32::from(g)) << 8 | u32::from(b));
-            if x > 0 {
-                let po = o - 4;
-                if view_data[po] != r || view_data[po + 1] != g || view_data[po + 2] != b {
-                    changes += 1;
-                }
-            }
-            if x == 0 && y > 0 && u32::from(r) != prev_row_first {
-                changes += 1;
-            }
-            if x == 0 {
-                prev_row_first = r as u32;
-            }
+            rgb.extend_from_slice(&view_data[o..o + 3]);
         }
     }
     drop(view_data);
     buf.unmap();
-    let ms = t0.elapsed().as_secs_f64() * 1000.0;
 
-    if let Some(path) = out {
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        }
-        crate::pngio::write_png(path, w, h, &rgb)?;
+    if let Some(dir) = out.parent() {
+        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     }
-    let mean = sum / n;
-    Ok(OffscreenStats {
-        ms,
-        mean,
-        std: (sum2 / n - mean * mean).max(0.0).sqrt(),
-        distinct_colors: distinct.len(),
-        h_change_frac: changes as f64 / n,
-    })
+    crate::pngio::write_png(out, w, h, &rgb)
 }
 
 struct WindowState {
@@ -198,13 +154,7 @@ impl WindowState {
     fn choose_internal(&self, phys: (u32, u32)) -> (u32, u32) {
         match self.opts.resolution {
             Some(r) => r,
-            None => {
-                let s = if self.opts.scale <= 0.0 { 1.0 } else { self.opts.scale };
-                (
-                    ((phys.0 as f32 * s).round() as u32).clamp(160, 3840),
-                    ((phys.1 as f32 * s).round() as u32).clamp(90, 2160),
-                )
-            }
+            None => (phys.0.clamp(160, 3840), phys.1.clamp(90, 2160)),
         }
     }
 
@@ -251,6 +201,7 @@ impl WindowState {
             wgpu::PresentMode::Fifo | wgpu::PresentMode::FifoRelaxed
         );
         if !self.vsync_paced {
+            // cap uncapped modes so a cheap frame does not peg a core
             let hz = window
                 .current_monitor()
                 .and_then(|m| m.refresh_rate_millihertz())
@@ -358,19 +309,15 @@ impl WindowState {
 
     fn screenshot(&mut self) {
         let (w, h) = self.internal;
-        let name = format!(
-            "out/screenshot_{}x{}_{}.png",
-            w,
-            h,
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map(|d| d.as_secs())
-                .unwrap_or(0)
-        );
-        match render_offscreen(&mut self.engine, &self.app.params, w, h, self.app.time, Some(Path::new(&name))) {
-            Ok(st) => {
-                self.app.msg = format!("saved {name}");
-                println!("screenshot {} (mean {:.2}, std {:.2}, {:.0} ms)", name, st.mean, st.std, st.ms);
+        let stamp = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let path = self.opts.out_dir.join(format!("screenshot_{w}x{h}_{stamp}.png"));
+        match render_png(&mut self.engine, &self.app.params, w, h, self.app.time, &path) {
+            Ok(()) => {
+                self.app.msg = format!("saved {}", path.display());
+                println!("{}", self.app.msg);
             }
             Err(e) => {
                 self.app.msg = format!("screenshot failed: {e}");
@@ -510,6 +457,7 @@ impl ApplicationHandler for WindowState {
                         PhysicalKey::Code(KeyCode::KeyD) => Some(ToggleDisk),
                         PhysicalKey::Code(KeyCode::KeyL) => Some(ToggleLensing),
                         PhysicalKey::Code(KeyCode::KeyB) => Some(ToggleBeaming),
+                        PhysicalKey::Code(KeyCode::KeyT) => Some(ToggleStars),
                         PhysicalKey::Code(KeyCode::KeyC) => Some(CycleColormap),
                         PhysicalKey::Code(KeyCode::KeyG) => Some(CycleCharset),
                         PhysicalKey::Code(KeyCode::KeyV) => Some(CycleResolution),

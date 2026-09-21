@@ -12,10 +12,10 @@ struct P {
 @group(0) @binding(0) var<uniform> p : P;
 @group(0) @binding(1) var<storage, read_write> lanes : array<vec4<f32>>;
 
-const CURVE  : f32 = {CURVE};
-const STEP_H : f32 = {STEP_H};
-const STEP_C : f32 = {STEP_C};
-const STEP_MAX : f32 = {STEP_MAX};
+const CURVE  : f32 = 3.0;
+const STEP_H : f32 = 0.35;
+const STEP_C : f32 = 200.0;
+const STEP_MAX : f32 = 0.25;
 
 fn integrate(b: f32) -> vec4<f32> {
     let u_start = 1.0 / p.r_start;
@@ -57,6 +57,7 @@ fn integrate(b: f32) -> vec4<f32> {
         umax = max(umax, uu);
         if (vv < 0.0) { turned = true; }
         if (turned && uu <= u_start) {
+            // interpolate the crossing of u_start within the step
             let t = clamp((uprev - u_start) / max(uprev - uu, 1e-12), 0.0, 1.0);
             let phi_end = phiprev + t * h;
             return vec4<f32>(1.0, phi_end, umax, drift);

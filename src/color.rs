@@ -374,6 +374,7 @@ pub fn assemble_cells_into(
                         }
                     }
                     let ch = QUAD_GLYPHS[best_mask as usize].1;
+                    // one dither offset per cell so flat regions do not checker
                     out.push(TermCell {
                         ch,
                         fg: cell_color(best_fg, cx, cy, colors),
@@ -403,6 +404,7 @@ pub fn assemble_cells_into(
                         Color::Reset
                     } else {
                         let n = lit_n as f32;
+                        // lift sparse dots so they keep their hue
                         let lift = |v: f32| (v / n).powf(BRAILLE_DOT_GAMMA);
                         cell_color([lift(lit_acc[0]), lift(lit_acc[1]), lift(lit_acc[2])], cx, cy, colors)
                     };

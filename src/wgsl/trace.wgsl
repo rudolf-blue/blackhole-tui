@@ -24,9 +24,9 @@ struct U {
 @group(0) @binding(1) var<storage, read_write> field : array<vec4<f32>>;
 
 const CURVE  : f32 = {CURVE};
-const STEP_H : f32 = {STEP_H};
-const STEP_C : f32 = {STEP_C};
-const STEP_MAX : f32 = {STEP_MAX};
+const STEP_H : f32 = 0.35;
+const STEP_C : f32 = 200.0;
+const STEP_MAX : f32 = 0.25;
 
 fn hash21(pIn: vec2<f32>) -> f32 {
     var p3 = fract(vec3<f32>(pIn.xyx) * 0.1031);
@@ -133,6 +133,7 @@ fn shade_disk(rr: f32, pos: vec3<f32>, march_dir: vec3<f32>) -> Hit {
     let phihat = normalize(cross(vec3<f32>(0.0, 0.0, 1.0), rh));
     let beta = sqrt(1.0 / rr);
     let gam  = inverseSqrt(max(1.0 - beta * beta, 1e-5));
+    // the photon flies opposite to the march
     let nphot = phys_dir(-march_dir, 1.0 / rr, rh);
     let mu   = dot(nphot, phihat);
     let rc   = length(u.cam_pos);
@@ -141,6 +142,7 @@ fn shade_disk(rr: f32, pos: vec3<f32>, march_dir: vec3<f32>) -> Hit {
     if ((u.flags & 4u) != 0u) {
         g = ggrav / (gam * (1.0 - beta * mu));
     }
+    // I_obs = g^4 * I_emit
     inten *= g * g * g * g;
     return Hit(vec3<f32>(inten), 2.0);
 }

@@ -32,7 +32,6 @@ pub struct App {
     pub preset: ResPreset,
     pub gpu_ms: Option<f32>,
     pub steps_cap: Option<u32>,
-    pub input_log: Option<std::fs::File>,
 }
 
 impl App {
@@ -55,7 +54,6 @@ impl App {
             preset,
             gpu_ms: None,
             steps_cap: None,
-            input_log: None,
         }
     }
 
@@ -249,15 +247,12 @@ pub fn draw(
     let help = Paragraph::new(vec![
         Line::from("p pause  space step  ,/. speed  r reset"),
         Line::from("arrows orbit  +/- dist  i/k elev  m scene"),
-        Line::from("d disk l lens b beam c cmap s ss v res g glyph"),
+        Line::from("d disk l lens b beam t stars c cmap"),
+        Line::from("s supersample v resolution g glyph"),
         Line::from("[ ] rin { } rout  Tab param  n rand x undo"),
         Line::from("S save L load  mouse drag/wheel  q esc quit"),
     ]);
     f.render_widget(help, help_a);
-}
-
-pub fn mean_brightness(cells_hist_last: Option<u64>) -> f64 {
-    cells_hist_last.unwrap_or(0) as f64 / 10000.0
 }
 
 pub fn run(mut engine: Engine, mut app: App, colors_mode: ColorMode) -> Result<(), String> {
@@ -269,6 +264,7 @@ pub fn run(mut engine: Engine, mut app: App, colors_mode: ColorMode) -> Result<(
         crossterm::event::EnableMouseCapture
     )
     .map_err(|e| e.to_string())?;
+    // restore the terminal on panic
     let default_hook = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
         let _ = crossterm::terminal::disable_raw_mode();
@@ -370,12 +366,7 @@ fn run_loop(
             .map_err(|e| e.to_string())?;
 
         while poll(std::time::Duration::from_millis(4)).unwrap_or(false) {
-            let ev = read().map_err(|e| e.to_string())?;
-            if let Some(log) = app.input_log.as_mut() {
-                use std::io::Write;
-                let _ = writeln!(log, "{ev:?}");
-            }
-            match ev {
+            match read().map_err(|e| e.to_string())? {
                 Event::Key(k) => {
                     if k.kind == KeyEventKind::Press {
                         use crate::input::Action;
@@ -405,6 +396,7 @@ fn run_loop(
                             KeyCode::Char('d') => Some(Action::ToggleDisk),
                             KeyCode::Char('l') => Some(Action::ToggleLensing),
                             KeyCode::Char('b') => Some(Action::ToggleBeaming),
+                            KeyCode::Char('t') => Some(Action::ToggleStars),
                             KeyCode::Char('c') => Some(Action::CycleColormap),
                             KeyCode::Char('g') => Some(Action::CycleCharset),
                             KeyCode::Char('s') => Some(Action::CycleSupersample),
