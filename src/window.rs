@@ -140,6 +140,7 @@ struct WindowState {
     last_pos: Option<(f64, f64)>,
     shift_down: bool,
     occluded: bool,
+    reported_exit: bool,
     vsync_paced: bool,
     frame_interval: Duration,
     next_frame: Instant,
@@ -272,9 +273,9 @@ impl WindowState {
         self.engine.queue.submit([enc.finish()]);
 
         self.app.advance();
-        self.app.steps += 1;
         self.update_hud();
         self.engine.queue.present(frame);
+        self.app.steps += 1;
     }
 
     fn update_hud(&mut self) {
@@ -514,6 +515,10 @@ impl ApplicationHandler for WindowState {
 
     fn about_to_wait(&mut self, el: &ActiveEventLoop) {
         if self.app.steps_cap.is_some_and(|c| self.app.steps >= u64::from(c)) {
+            if !self.reported_exit {
+                self.reported_exit = true;
+                println!("[window] presented {} frames, exiting", self.app.steps);
+            }
             el.exit();
             return;
         }
@@ -550,6 +555,7 @@ pub fn run(engine: Engine, app: App, opts: WindowOpts) -> Result<(), String> {
         last_pos: None,
         shift_down: false,
         occluded: false,
+        reported_exit: false,
         vsync_paced: true,
         frame_interval: Duration::from_millis(4),
         next_frame: Instant::now(),
