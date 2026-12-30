@@ -115,7 +115,7 @@ pub fn apply(app: &mut App, engine: &mut Engine, a: Action) -> bool {
             p.supersample = ss;
             app.msg = format!("resolution preset {}", next.name());
         }
-        Action::DiskInner(d) => p.r_in = (p.r_in + d).clamp(2.5, p.r_out - 0.5),
+        Action::DiskInner(d) => p.r_in = (p.r_in + d).clamp(3.0, p.r_out - 0.5),
         Action::DiskOuter(d) => p.r_out = (p.r_out + d).clamp(p.r_in + 0.5, 60.0),
         Action::SelectNextParam => {
             app.selected_param = match app.selected_param {

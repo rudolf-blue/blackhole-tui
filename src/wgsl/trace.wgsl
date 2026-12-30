@@ -131,7 +131,8 @@ fn shade_disk(rr: f32, pos: vec3<f32>, march_dir: vec3<f32>) -> Hit {
 
     let rh     = pos / rr;
     let phihat = normalize(cross(vec3<f32>(0.0, 0.0, 1.0), rh));
-    let beta = sqrt(1.0 / rr);
+    // no orbits inside 3
+    let beta = min(sqrt(1.0 / max(rr - 2.0, 1e-4)), 0.99);
     let gam  = inverseSqrt(max(1.0 - beta * beta, 1e-5));
     // the photon flies opposite to the march
     let nphot = phys_dir(-march_dir, 1.0 / rr, rh);

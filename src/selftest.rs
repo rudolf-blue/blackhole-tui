@@ -117,6 +117,7 @@ fn check_photon_ring(field_w: u32, field_h: u32) -> Result<Verdict, String> {
         exposure: 1.0,
         colormap: 0,
         noise_amp: 0.0,
+        beaming_on: false,
         ..Params::default()
     };
     let mut e = Engine::new(field_w, field_h, 8, 8)?;

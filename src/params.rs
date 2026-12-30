@@ -367,7 +367,7 @@ impl Params {
             "elevation" => self.elev_deg = (self.elev_deg + dir * step).clamp(-89.0, 89.0),
             "azimuth" => self.azim_deg += dir * step,
             "r_in" => {
-                self.r_in = (self.r_in + dir * step).clamp(2.5, self.r_out - 0.5);
+                self.r_in = (self.r_in + dir * step).clamp(3.0, self.r_out - 0.5);
                 self.scene = usize::MAX;
             }
             "r_out" => {
